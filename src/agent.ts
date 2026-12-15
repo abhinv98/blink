@@ -239,6 +239,17 @@ export class Agent {
     }
   }
 
+  // Chrome with several profiles and none named: the user is asked which, every time (never a guess).
+  // Every way of opening an app goes through this.
+  private profileQuestion(app: string): string | null {
+    if (!/chrome/i.test(app) || this.askedProfile) return null;
+    const profiles = chromeProfiles();
+    const named = profiles.some((p) => p.name.length > 2 && this.command.toLowerCase().includes(p.name.toLowerCase())) || /\bprofile \d+\b/i.test(this.command);
+    return profiles.length > 1 && !named
+      ? `Ask which Chrome profile first: confirm with options from ${profiles.slice(0, 4).map((p) => p.name).join(", ")}, then open_app with that profile's dir, then tile.`
+      : null;
+  }
+
   private label(t: string) { return this.app ? `${this.name} · ${t}` : t; }
 
   // Image pixels from the last look at an app -> screen points.
@@ -280,12 +291,7 @@ export class Agent {
       console.log(`   [dry] ${s.action} ${JSON.stringify({ ...s, action: undefined }).slice(0, 140)}`);
       return { id: 0, ok: true, ms: 0, dry: true };
     }
-    // Chrome with several profiles and none named: the user is asked which, every time (never a guess)
-    if (s.action === "open_app" && /chrome/i.test(s.name ?? "") && !s.profile && !this.askedProfile) {
-      const profiles = chromeProfiles();
-      const named = profiles.some((p) => p.name.length > 2 && this.command.toLowerCase().includes(p.name.toLowerCase())) || /\bprofile \d+\b/i.test(this.command);
-      if (profiles.length > 1 && !named) return { id: 0, ok: false, ms: 0, error: `Ask which Chrome profile first: confirm with options from ${profiles.slice(0, 4).map((p) => p.name).join(", ")}, then open_app with that profile's dir.` };
-    }
+    if (s.action === "open_app" && !s.profile) { const ask = this.profileQuestion(s.name ?? ""); if (ask) return { id: 0, ok: false, ms: 0, error: ask }; }
     const fence = fenced(s.action === "applescript" ? s.source : s.action === "open_app" ? s.name : s.app, this.command);
     if (fence) return { id: 0, ok: false, ms: 0, error: fence };
     if ((s.action === "key" || s.action === "type") && !s.app) {
@@ -512,6 +518,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
       tool("tile", "Put apps' front windows side by side, left to right in the order given (opens them first if needed).",
         { apps: z.array(z.string()).min(2).max(3) },
         async ({ apps }) => {
+          for (const a of apps) { const ask = this.profileQuestion(a); if (ask) return text({ ok: false, error: ask }); }
           if (DRY) return text({ ok: true, dry: true });
           for (const a of apps) await this.native.call("open_app", { name: a });
           await new Promise((r) => setTimeout(r, 500));
