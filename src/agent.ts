@@ -19,7 +19,11 @@ export const FAST_MODEL = process.env.BLINK_MODEL ?? "claude-haiku-5-5";
 export const SMART_MODEL = process.env.BLINK_SMART_MODEL ?? "claude-sonnet-5-5";
 
 // Planning, writing, multi-part and multi-tab requests go to the stronger model; quick actions stay on the fast one.
+// The user telling Blink off: it reacts in character (a sketch) before fixing things.
+export const SCOLD = /\b(you got (it|that|this|some of that|them) wrong|(that|this) was (bad|terrible|awful|rubbish|pathetic|pretty bad|so bad)|bad (job|blink|bot)|you messed (it |that )?up|you (failed|suck)|shame on you|come on,? blink|what was that|useless)\b/i;
+
 export function needsSmart(command: string): boolean {
+  if (SCOLD.test(command)) return true;
   const words = command.trim().split(/\s+/).length;
   return (words >= 20 && /\band\b/.test(command)) || /\b(and then|then|each|every|different|all the .* (versions|years)|versions|compare|plan|architect\w*|diagram|canvas|whiteboard|draw|reply|respond|email|mail|write|draft|summari[sz]e|research|explain|why|figure out|game|games|captcha|robot|play|puzzle|sketch|look at|same time|simultaneous\w*|parallel|both)\b/i.test(command);
 }
@@ -74,6 +78,7 @@ Email in a browser (Zoho, Gmail…)
 Eyes and a mouse (games, captchas, canvases, images, anything snapshot can't describe)
 - look at the window, then click / drag / handwrite on what you see, in that image's pixel coordinates. Plan several clicks from one look; look again only to check the result or see the next screen.
 - type text into a field by clicking it with type (and enter: true to submit).
+- If what you need is cut off by the window edge (a wide canvas or drawing box), zoom the page out with key cmd+- (with app), look again, then act.
 - Puzzles and games: reason about the picture carefully before clicking; if a check fails, look, rethink, retry.
 
 Drawing on the screen
@@ -189,7 +194,7 @@ export class Agent {
   focus: Focus;
   name: string; // shown on its ghost cursor; helpers are named after their app
   app?: string; // a helper works only in this app
-  shots = new Map<string, { x: number; y: number; scale: number }>(); // the last look at each app: image pixels -> screen points
+  shots = new Map<string, { x: number; y: number; scale: number; w: number; h: number }>(); // the last look at each app: image pixels -> screen points
   helpers = new Map<string, { agent: Agent; ready: Promise<number> }>();
   constructor(native: Native, focus: Focus, opts: { name?: string; app?: string } = {}) {
     this.native = native; this.focus = focus; this.name = opts.name ?? "blink"; this.app = opts.app;
@@ -400,7 +405,7 @@ export class Agent {
           this.stats.trace.looks.push({ tool: "look", app, at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at) });
           if (!r.ok) return text(r);
           const scale = Number(r.scale);
-          this.shots.set(app.toLowerCase(), { x: Number(r.x), y: Number(r.y), scale });
+          this.shots.set(app.toLowerCase(), { x: Number(r.x), y: Number(r.y), scale, w: Math.round(Number(r.w) * scale), h: Math.round(Number(r.h) * scale) });
           const data = readFileSync(String(r.path)).toString("base64");
           return { content: [{ type: "image" as const, data, mimeType: "image/jpeg" },
             { type: "text" as const, text: `${app} window, ${Math.round(Number(r.w) * scale)}x${Math.round(Number(r.h) * scale)} px` }] };
@@ -429,6 +434,10 @@ export class Agent {
       tool("handwrite", "Write text by hand with the mouse, like a person with a pen, inside a box in the last look at this app (image pixels): handwriting and drawing captchas, signature pads.",
         { app: z.string(), text: z.string(), x: z.number(), y: z.number(), w: z.number(), h: z.number() },
         async ({ app, text: words, x, y, w, h }) => {
+          // only write where the user can see: a box running past the window edge would put strokes off the page
+          const shot = this.shots.get(app.toLowerCase());
+          if (shot) { const x2 = Math.min(x + w, shot.w - 12), y2 = Math.min(y + h, shot.h - 12); x = Math.max(12, x); y = Math.max(12, y); w = x2 - x; h = y2 - y; }
+          if (w < 60 || h < 20) return text("that box is mostly outside the window: zoom out (cmd+-) or scroll, look again, then retry");
           const a = this.toScreen(app, x, y), b = this.toScreen(app, x + w, y + h);
           if (!a || !b) return text("look at the app first");
           const strokes = handwrite(words, { x: a[0], y: a[1], w: b[0] - a[0], h: b[1] - a[1] }, Math.floor(Math.random() * 1e6));
@@ -468,9 +477,11 @@ Mark types: path {d: SVG path in a local box, x, y: where the box goes, scale?, 
         async ({ tasks }) => {
           this.native.hud(`Splitting into ${tasks.length} helpers`, "agent");
           const helpers = tasks.map((t) => this.helper(t.app)); // start their sessions while the windows open
-          for (const t of tasks) await this.native.call(t.url ? "open_url" : "open_app", t.url ? { url: t.url, app: t.app } : { name: t.app });
-          await new Promise((r) => setTimeout(r, 900));
-          await this.native.call("tile", { apps: tasks.map((t) => t.app) });
+          if (!DRY) {
+            for (const t of tasks) await this.native.call(t.url ? "open_url" : "open_app", t.url ? { url: t.url, app: t.app } : { name: t.app });
+            await new Promise((r) => setTimeout(r, 900));
+            await this.native.call("tile", { apps: tasks.map((t) => t.app) });
+          }
           const results = await Promise.all(tasks.map(async (t, i) => {
             await helpers[i].ready;
             const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. Work only in ${t.app}; pass app: "${t.app}" to every tool. Another helper works in another window at the same time: never touch it.)`, { currentApp: t.app }, true);
@@ -586,6 +597,7 @@ Mark types: path {d: SVG path in a local box, x, y: where the box goes, scale?, 
     let context = "";
     if (ctx.situation) context += `\n\n<situation>\n${ctx.situation}\n</situation>`;
     else if (ctx.currentApp) context += `\n\nThe user's current app: ${ctx.currentApp}.`;
+    if (SCOLD.test(command)) context += `\n\nThe user is telling you off. Before anything else, react in character with ONE draw call (ttl 9000), in the middle of the screen (about ${process.env.BLINK_SCREEN ?? "1920x1080"}): a line drawing of a pouting face as path marks in a 200x200 box with scale 1.3: the head outline (a slightly lumpy circle), eyebrows slanting down toward the nose, two eyes, puffed cheeks, and a small pushed-out pouting mouth; add a speech bubble to its upper right saying "boohoo" with its tail pointing at the mouth. Then make it right, briefly.`;
     if (this.canvasOpen) context += "\n\nThe canvas is open: treat this as input to the diagram unless it is clearly another command.";
     if (ctx.snapshot?.ok) context += `\n\nSnapshot of ${ctx.snapshot.app} (${ctx.snapshot.window}):\n${ctx.snapshot.tree}`;
     if (ctx.page?.ok) context += `\n\nPage text of ${ctx.page.app} (${ctx.page.window}${ctx.page.url ? ` — ${ctx.page.url}` : ""}):\n${ctx.page.text}`;

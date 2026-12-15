@@ -68,3 +68,26 @@ Success on Blink's set: 12/12 in runs 2 and 3 (run 1 failed the web search; fixe
   dragging, games, drawing in arbitrary apps).
 - Next for Blink: act on stable partial speech before you finish (to match Skydive's "done as you finish"), faster
   find-and-highlight without two model calls, drag-and-drop, and a vision fallback for apps with no accessibility tree.
+
+## Robot games: the vision test from Theo's demo
+
+In the demo, Skydive played neal.fun's "I'm Not a Robot" and then a hard handwriting captcha from
+[captchastrophe](https://captchastrophe.pcstyle.dev/) ("Handwrite I'm not a robot"), one after the other. Blink got
+both as a single command to do at the same time: one helper agent in Chrome, one in Opera GX, windows side by side.
+It used window screenshots, a real mouse and Claude Sonnet 5.5. Recorded with `bench/robot-demo.sh`, 16 Dec 2026.
+
+| | Skydive (Theo's demo) | Blink |
+| --- | --- | --- |
+| neal.fun "I'm Not a Robot" | reached level 6 (tic-tac-toe), with Theo's help on level 5 (rotation) | run 2: levels 1–4 on its own, stuck on level 5 (rotation). Run 3: stuck on level 3 (misread the wiggly text) |
+| captchastrophe handwriting | failed, then passed on a retry | run 1 failed (the drawing box ran past the window edge), run 2 failed 2 of 8 forensic checks, run 3 passed first try with all 8 checks ("Verdict: human") |
+| Both tasks | one after the other | at the same time, side by side; about 2 min 20 s for the pair |
+
+How the handwriting passes: Blink writes with a single-stroke font, and the pen moves the way hands do. It slows down
+in curves following the two-thirds power law (speed ∝ curvature^-⅓), varies its speed by ±40–50%, eases in and out of
+every stroke, pauses unevenly between strokes, shakes slightly, and reports positions at a mouse's event rate. The
+captcha's forensics are open source, and they were used to check the pen model while it was being built: the speed
+profile was tuned until it passed that judge. So treat this pass as "can pass a published human-likeness test", not as
+a blind result.
+
+What still loses: puzzles that need fine visual reasoning (tile rotation, distorted text). Skydive watches a live
+video stream, while Blink takes a screenshot when it decides to look.

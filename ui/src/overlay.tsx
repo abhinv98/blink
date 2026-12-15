@@ -74,7 +74,7 @@ export function Overlay() {
       draw({ items = [], ttl = 15000, clear = false }: { items?: Mark[]; ttl?: number; clear?: boolean }) {
         const id = ++boxId.current
         setDrawings((all) => [...(clear ? [] : all), ...(items.length ? [{ id, marks: items }] : [])])
-        if (items.length) window.setTimeout(() => setDrawings((all) => all.filter((x) => x.id !== id)), Math.max(2000, Math.min(ttl, 120000)))
+        if (items.length) window.setTimeout(() => setDrawings((all) => all.filter((x) => x.id !== id)), Math.max(6000, Math.min(ttl, 120000)))
       },
       highlight(b: Omit<Box, "id">) {
         const id = ++boxId.current
