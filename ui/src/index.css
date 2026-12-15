@@ -11,3 +11,20 @@ body.demo { background: #1d2230 url("data:image/svg+xml,%3Csvg xmlns='http://www
   animation: shimmer 1.4s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; color: #ffffffb0; background: none; } }
+
+/* Halo, after cult-ui's halo-card: a light that travels around the rim, a soft bloom outside it,
+   and gradient blobs glowing up from the bottom edge. Colours come from --h1..--h3 per state. */
+@property --halo-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes halo-spin { to { --halo-a: 360deg; } }
+.halo-ring, .halo-bloom {
+  background: conic-gradient(from var(--halo-a), transparent 0%, var(--h1) 9%, var(--h2) 20%, var(--h3) 31%, transparent 42%,
+    transparent 52%, var(--h3) 62%, var(--h2) 73%, var(--h1) 82%, transparent 92%);
+  animation: halo-spin var(--halo-speed, 3.6s) linear infinite;
+}
+.halo-ring {
+  position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+}
+.halo-bloom { position: absolute; inset: -3px; border-radius: inherit; filter: blur(14px); pointer-events: none; }
+.hand { font-family: "Noteworthy", "Marker Felt", "Chalkboard SE", cursive; }
+@media (prefers-reduced-motion: reduce) { .halo-ring, .halo-bloom { animation: none; } }

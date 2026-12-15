@@ -40,6 +40,8 @@ const focus = new Focus(native);
 let pendingConfirm: ((answer: string) => void) | null = null; // a confirm question from Claude waiting for your answer
 let agent: Agent | null = null;
 if (USE_AGENT) {
+  const scr = await native.call("screen");
+  if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`;
   agent = new Agent(native, focus);
   agent.onText = (t) => native.hud(t, "done");
   agent.onActionsDone = () => native.hud("Done", "done");

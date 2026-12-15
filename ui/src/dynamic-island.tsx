@@ -1,23 +1,54 @@
-// Dynamic Island, adapted from cult-ui (https://cult-ui.com, MIT, by Nolly Studio):
-// same spring and content transitions, with desktop sizes measured in points instead of phone presets.
-import type { ReactNode } from "react"
+// Dynamic Island, adapted from cult-ui (https://cult-ui.com, MIT, by Nolly Studio): same spring and content
+// transitions, desktop sizes in points, wrapped in cult-ui's halo treatment (travelling rim light, bloom, glow blobs).
+import type { CSSProperties, ReactNode } from "react"
 import { AnimatePresence, motion } from "motion/react"
 
 export const stiffness = 400
 export const damping = 30
 
 export type IslandSize = { w: number; h: number; r: number }
+export type Halo = { colors: [string, string, string]; speed: number; strength: number } // strength 0..1
 
-export function DynamicIsland({ size, children }: { size: IslandSize; children: ReactNode }) {
+const spring = { type: "spring" as const, stiffness, damping }
+
+export function DynamicIsland({ size, halo, children }: { size: IslandSize; halo: Halo; children: ReactNode }) {
+  const box = { width: size.w, height: size.h, borderRadius: size.r }
+  const vars = { "--h1": halo.colors[0], "--h2": halo.colors[1], "--h3": halo.colors[2], "--halo-speed": `${halo.speed}s` } as CSSProperties
+  const on = size.w > 0
   return (
+    <div className="relative" style={vars}>
+      <motion.div className="halo-bloom absolute left-0 top-0" initial={false}
+        animate={{ ...box, opacity: on ? 0.55 * halo.strength : 0, transition: spring }} />
       <motion.div
-        className="overflow-hidden bg-black text-white shadow-[0_8px_30px_rgba(0,0,0,0.35)] ring-1 ring-white/10"
+        className="relative overflow-hidden text-white shadow-[0_10px_40px_rgba(0,0,0,0.45)]"
+        style={{ background: "linear-gradient(180deg, rgba(22,20,34,0.94), rgba(6,6,12,0.95))" }}
         initial={{ width: 0, height: 0, borderRadius: 22, opacity: 0 }}
-        animate={{ width: size.w, height: size.h, borderRadius: size.r, opacity: size.w ? 1 : 0,
-          transition: { type: "spring", stiffness, damping } }}
+        animate={{ ...box, opacity: on ? 1 : 0, transition: spring }}
       >
+        <GlowBlobs halo={halo} />
+        <div className="halo-ring" style={{ opacity: 0.35 + 0.65 * halo.strength }} />
+        <div className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/[0.07]" />
         <AnimatePresence mode="popLayout" initial={false}>{children}</AnimatePresence>
       </motion.div>
+    </div>
+  )
+}
+
+// cult-ui GradientRimPillBlobs: three blurred gradient blobs drifting along the bottom edge.
+function GlowBlobs({ halo }: { halo: Halo }) {
+  const [a, b, c] = halo.colors
+  const blobs = [
+    { bg: `linear-gradient(90deg, ${a}, ${b}, ${c})`, cls: "-bottom-6 h-16 w-48 blur-2xl", x: ["-20%", "160%", "-20%"], d: halo.speed * 1.7 },
+    { bg: `linear-gradient(90deg, ${c}, ${a})`, cls: "-bottom-5 h-12 w-36 blur-xl", x: ["180%", "10%", "180%"], d: halo.speed * 1.4 },
+    { bg: `linear-gradient(90deg, ${b}, ${c})`, cls: "-bottom-4 h-10 w-28 blur-lg", x: ["60%", "220%", "60%"], d: halo.speed * 1.1 },
+  ]
+  return (
+    <motion.div className="pointer-events-none absolute inset-x-0 bottom-0 h-full" animate={{ opacity: 0.22 + 0.4 * halo.strength }} transition={{ duration: 0.4 }}>
+      {blobs.map((bl, i) => (
+        <motion.div key={i} className={`absolute left-0 ${bl.cls}`} style={{ background: bl.bg }}
+          animate={{ x: bl.x }} transition={{ duration: bl.d, repeat: Infinity, ease: "easeInOut" }} />
+      ))}
+    </motion.div>
   )
 }
 
@@ -29,8 +60,8 @@ export function DynamicContainer({ className, children }: { className?: string; 
       initial={{ opacity: 0, scale: 0.9, y: 5 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, filter: "blur(10px)", scale: 0.95, y: 20, transition: { duration: 0.15 } }}
-      transition={{ type: "spring", stiffness, damping }}
-      className={className}
+      transition={spring}
+      className={`relative ${className ?? ""}`}
     >
       {children}
     </motion.div>

@@ -3,7 +3,8 @@
 // blinkd drives it through window.blink.* ; coordinates are screen points, top-left origin.
 import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import { DynamicContainer, DynamicIsland, damping, stiffness, type IslandSize } from "./dynamic-island"
+import { DynamicContainer, DynamicIsland, damping, stiffness, type Halo, type IslandSize } from "./dynamic-island"
+import { Sketches, type Drawing, type Mark } from "./sketch"
 import { CursorSvg } from "./cursor"
 
 type Phase = "idle" | "listening" | "thinking" | "acting" | "done" | "error" | "confirm"
@@ -11,6 +12,15 @@ type Island = { phase: Phase; title: string; text: string; steps: string[]; hint
 type Ghost = { name: string; x: number; y: number; label: string; color: string; seq: number }
 type Box = { id: number; x: number; y: number; w: number; h: number; label: string }
 
+const HALO: Record<Phase, Halo> = {
+  idle: { colors: ["#ff0080", "#7928ca", "#00d4ff"], speed: 4, strength: 0 },
+  listening: { colors: ["#22d3ee", "#38bdf8", "#818cf8"], speed: 2.8, strength: 0.75 },
+  thinking: { colors: ["#ff0080", "#7928ca", "#00d4ff"], speed: 2.2, strength: 1 },
+  acting: { colors: ["#ff0080", "#7928ca", "#00d4ff"], speed: 3, strength: 0.9 },
+  done: { colors: ["#34d399", "#22d3ee", "#a78bfa"], speed: 5, strength: 0.6 },
+  error: { colors: ["#fb7185", "#f97316", "#e11d48"], speed: 4, strength: 0.75 },
+  confirm: { colors: ["#fbbf24", "#ff0080", "#a855f7"], speed: 3, strength: 0.95 },
+}
 const LONG = 60 // characters: past this a result is shown in full on several lines
 
 declare global { interface Window { blink: Record<string, (a: any) => void> } }
@@ -22,6 +32,7 @@ export function Overlay() {
   const [boxes, setBoxes] = useState<Box[]>([])
   const hide = useRef<number>(0)
   const boxId = useRef(0)
+  const [drawings, setDrawings] = useState<Drawing[]>([])
 
   useEffect(() => {
     const later = (ms: number) => { clearTimeout(hide.current); hide.current = window.setTimeout(() => setIsland((s) => ({ ...s, phase: "idle", seq: s.seq + 1 })), ms) }
@@ -59,6 +70,12 @@ export function Overlay() {
         window.setTimeout(() => setGhosts((all) => (all[name] && Date.now() - lastMove[name] >= 2900 ? (({ [name]: _, ...rest }) => rest)(all) : all)), 3000)
         lastMove[name] = Date.now()
       },
+      // { items: Mark[], ttl?: ms, clear?: true }: draws on top of everything, fades after ttl (default 15 s)
+      draw({ items = [], ttl = 15000, clear = false }: { items?: Mark[]; ttl?: number; clear?: boolean }) {
+        const id = ++boxId.current
+        setDrawings((all) => [...(clear ? [] : all), ...(items.length ? [{ id, marks: items }] : [])])
+        if (items.length) window.setTimeout(() => setDrawings((all) => all.filter((x) => x.id !== id)), Math.max(2000, Math.min(ttl, 120000)))
+      },
       highlight(b: Omit<Box, "id">) {
         const id = ++boxId.current
         setBoxes((all) => [...all, { ...b, id }])
@@ -72,7 +89,7 @@ export function Overlay() {
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 top-1.5 flex justify-center">
-        <DynamicIsland size={size}>
+        <DynamicIsland size={size} halo={HALO[island.phase]}>
           {island.phase !== "idle" && (
             <DynamicContainer key={`${island.phase}-${island.seq}`} className="h-full w-full">
               <IslandBody island={island} level={level} />
@@ -81,15 +98,22 @@ export function Overlay() {
         </DynamicIsland>
       </div>
 
+      <Sketches drawings={drawings} />
+
       <AnimatePresence>
         {boxes.map((b) => (
           <motion.div key={b.id} className="pointer-events-none fixed"
             style={{ left: b.x - 4, top: b.y - 4, width: b.w + 8, height: b.h + 8 }}
             initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, transition: { duration: 0.35 } }}
             transition={{ type: "spring", stiffness, damping }}>
-            <div className="h-full w-full rounded-lg bg-emerald-400/10 ring-[2.5px] ring-emerald-400 shadow-[0_0_0_4px_rgba(52,211,153,0.15)]" />
+            <div className="relative h-full w-full rounded-xl" style={{ "--h1": "#34d399", "--h2": "#22d3ee", "--h3": "#a78bfa", "--halo-speed": "3s" } as React.CSSProperties}>
+              <div className="halo-bloom opacity-60" />
+              <div className="absolute inset-0 rounded-[inherit] bg-emerald-300/[0.07] ring-1 ring-emerald-200/40" />
+              <div className="halo-ring" style={{ padding: 2.5 }} />
+            </div>
             {b.label && (
-              <div className="absolute -top-7 left-0 max-w-[420px] truncate rounded-md bg-emerald-400 px-2 py-0.5 text-[12.5px] font-semibold text-emerald-950 shadow-sm">{b.label}</div>
+              <div className="absolute -top-8 left-0 max-w-[420px] truncate rounded-full px-3 py-1 text-[12.5px] font-semibold text-white"
+                style={{ background: "linear-gradient(90deg, rgba(16,185,129,0.92), rgba(8,145,178,0.92))", boxShadow: "0 0 18px rgba(52,211,153,0.55)" }}>{b.label}</div>
             )}
           </motion.div>
         ))}
@@ -102,7 +126,8 @@ export function Overlay() {
             exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.2 } }}
             transition={{ type: "spring", stiffness: 260, damping: 26 }}>
             <div className="-translate-x-[2px] -translate-y-[2px]"><CursorSvg flip /></div>
-            <div className="ml-4 mt-0.5 flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-semibold text-white shadow-md" style={{ background: g.color }}>
+            <div className="ml-4 mt-0.5 flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-semibold text-white"
+              style={{ background: `linear-gradient(90deg, ${g.color}, #7928caee)`, boxShadow: `0 0 16px ${g.color}aa, 0 0 2px #fff8 inset` }}>
               <span className="max-w-[260px] truncate">{g.label || g.name}</span>
             </div>
           </motion.div>
@@ -196,7 +221,7 @@ function Bars({ level }: { level: number[] }) {
   return (
     <span className="flex h-6 w-7 items-center justify-center gap-[3px]">
       {level.map((v, i) => (
-        <motion.span key={i} className="w-[3px] rounded-full bg-sky-400" animate={{ height: 5 + v * 17 }} transition={{ type: "spring", stiffness: 500, damping: 28 }} />
+        <motion.span key={i} className="w-[3px] rounded-full bg-gradient-to-t from-sky-400 to-fuchsia-300 shadow-[0_0_8px_rgba(56,189,248,0.8)]" animate={{ height: 5 + v * 17 }} transition={{ type: "spring", stiffness: 500, damping: 28 }} />
       ))}
     </span>
   )

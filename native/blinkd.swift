@@ -66,6 +66,7 @@ final class Overlay: NSObject, WKNavigationDelegate {
     }
 
     func setHud(_ text: String, state: String) { call("hud", ["text": text, "state": state]) }
+    func draw(_ msg: [String: Any]) { call("draw", msg.filter { $0.key != "id" && $0.key != "cmd" }) }
     func level(_ v: Float) { if loaded { call("level", Double(v)) } }
 
     // r in Accessibility coordinates (top-left origin, points), as the page uses.
@@ -733,10 +734,95 @@ func showGhost(on el: AXUIElement, name: String, label: String) {
     DispatchQueue.main.async { overlay.ghost(name, x: f.midX, y: f.midY, color: colorFor(name), label: label) }
 }
 
+
+// Locked screen: keys and clicks would land in the login window's password field, so input is refused.
+func screenLocked() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+}
+
+// MARK: - Eyes and a real mouse (for things with no Accessibility tree: canvases, games, captchas)
+
+// The app's frontmost normal window: CoreGraphics window number and frame in screen points (top-left origin).
+func frontWindow(of app: NSRunningApplication) -> (id: Int, frame: CGRect)? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && (w[kCGWindowLayer as String] as? Int) == 0 {
+        guard let b = w[kCGWindowBounds as String] as? [String: Double], let n = w[kCGWindowNumber as String] as? Int else { continue }
+        let f = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+        if f.width > 200 && f.height > 150 { return (n, f) }
+    }
+    return nil
+}
+
+// A JPEG of one window, scaled so 1 image pixel = 1 screen point: the caller adds the window origin to aim.
+func windowShot(_ app: NSRunningApplication, maxWidth: CGFloat = 1280) -> [String: Any]? {
+    guard let w = frontWindow(of: app) else { return nil }
+    let raw = NSTemporaryDirectory() + "blink-shot-\(w.id).png"
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    p.arguments = ["-x", "-o", "-l\(w.id)", raw]
+    try? p.run(); p.waitUntilExit()
+    guard let img = NSImage(contentsOfFile: raw) else { return nil }
+    let scale = min(1, maxWidth / w.frame.width)
+    let size = NSSize(width: (w.frame.width * scale).rounded(), height: (w.frame.height * scale).rounded())
+    let out = NSImage(size: size)
+    out.lockFocus(); img.draw(in: NSRect(origin: .zero, size: size)); out.unlockFocus()
+    guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+          let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else { return nil }
+    let path = NSTemporaryDirectory() + "blink-shot-\(w.id).jpg"
+    try? jpg.write(to: URL(fileURLWithPath: path))
+    return ["path": path, "x": w.frame.minX, "y": w.frame.minY, "w": w.frame.width, "h": w.frame.height, "scale": scale]
+}
+
+// One real cursor, several agents: every mouse gesture runs alone, start to finish.
+let mouseLock = NSLock()
+func mouseEvent(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
+    let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
+    e?.setIntegerValueField(.mouseEventClickState, value: clicks)
+    e?.post(tap: .cghidEventTap)
+}
+// points: screen points with the pause before each (ms). A stroke presses at the first point and lifts at the last.
+func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: String?, enter: Bool) {
+    mouseLock.lock(); defer { mouseLock.unlock() }
+    guard let first = points.first?.0 else { return }
+    mouseEvent(.mouseMoved, first); usleep(25_000)
+    switch action {
+    case "move": break
+    case "double":
+        mouseEvent(.leftMouseDown, first); mouseEvent(.leftMouseUp, first); usleep(60_000)
+        mouseEvent(.leftMouseDown, first, clicks: 2); mouseEvent(.leftMouseUp, first, clicks: 2)
+    case "drag", "stroke":
+        mouseEvent(.leftMouseDown, first)
+        for (pt, wait) in points.dropFirst() { usleep(useconds_t(max(1, wait) * 1000)); mouseEvent(.leftMouseDragged, pt) }
+        usleep(30_000); mouseEvent(.leftMouseUp, points.last!.0)
+    default:
+        mouseEvent(.leftMouseDown, first); usleep(45_000); mouseEvent(.leftMouseUp, first)
+    }
+    if let t = typeAfter, !t.isEmpty { usleep(120_000); typeText(t, pid: nil) }
+    if enter { usleep(60_000); _ = pressCombo("enter", pid: nil) }
+}
+
+// Puts two apps' front windows side by side on the main screen (left half, right half).
+func tile(_ apps: [NSRunningApplication]) -> String? {
+    guard let screen = NSScreen.main else { return "no screen" }
+    let full = screen.frame, vis = screen.visibleFrame
+    let top = full.maxY - vis.maxY, width = (vis.width / CGFloat(apps.count)).rounded(.down)
+    for (i, app) in apps.enumerated() {
+        let el = prepared(app)
+        guard let w = axElement(el, kAXFocusedWindowAttribute) ?? axElement(el, kAXMainWindowAttribute) else { return "\(app.localizedName ?? "app") has no window" }
+        var pos = CGPoint(x: vis.minX + CGFloat(i) * width, y: top), size = CGSize(width: width, height: vis.height)
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
+        AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
+    }
+    return nil
+}
+
 func handle(_ msg: [String: Any]) {
     let id = msg["id"] ?? NSNull()
     let cmd = msg["cmd"] as? String ?? ""
     let agent = msg["agent"] as? String ?? "blink"
+    if ["mouse", "type", "key", "press_text"].contains(cmd) && screenLocked() {
+        emit(["id": id, "ok": false, "ms": 0, "error": "the screen is locked; unlock it first"]); return
+    }
     let t0 = nowMs()
     func reply(error: String, extra: [String: Any]) { var e = extra; e["error"] = error; e["ok"] = false; e["id"] = id; e["ms"] = Int(nowMs() - t0); emit(e) }
     func reply(_ extra: [String: Any] = [:], error: String? = nil) {
@@ -941,6 +1027,36 @@ func handle(_ msg: [String: Any]) {
             if let err { reply(error: (err[NSAppleScript.errorMessage] as? String) ?? "applescript error") }
             else { reply(["result": out?.stringValue ?? ""]) }
         }
+    case "screen":
+        let f = NSScreen.main?.frame ?? .zero
+        reply(["w": f.width, "h": f.height])
+    case "window_shot":
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        if let shot = windowShot(app, maxWidth: CGFloat(msg["maxWidth"] as? Double ?? 1280)) { reply(shot) } else { reply(error: "no visible window (or Screen Recording permission missing)") }
+    case "mouse":
+        // x, y and points are screen points (top-left origin)
+        let action = msg["action"] as? String ?? "click"
+        var pts: [(CGPoint, Double)] = []
+        if let raw = msg["points"] as? [[Double]] { pts = raw.map { (CGPoint(x: $0[0], y: $0[1]), $0.count > 2 ? $0[2] : 8) } }
+        else { pts = [(CGPoint(x: msg["x"] as? Double ?? 0, y: msg["y"] as? Double ?? 0), 0)] }
+        if let to = msg["to"] as? [Double], to.count == 2 { // a drag: a smooth, slightly uneven path to the target
+            let a = pts[0].0, b = CGPoint(x: to[0], y: to[1]), n = 24
+            for i in 1...n { let t = Double(i) / Double(n), e = t * t * (3 - 2 * t)
+                pts.append((CGPoint(x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e + sin(t * .pi) * 6), 12)) }
+        }
+        if let f = pts.first?.0 { DispatchQueue.main.async { overlay.ghost(agent, x: f.x, y: f.y, color: colorFor(agent), label: msg["label"] as? String ?? action) } }
+        workQueue.async {
+            mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, enter: msg["enter"] as? Bool ?? false)
+            reply(["points": pts.count])
+        }
+        return
+    case "draw":
+        DispatchQueue.main.async { overlay.draw(msg) }
+        reply()
+    case "tile":
+        let apps = (msg["apps"] as? [String] ?? []).compactMap { runningApp($0) }
+        guard apps.count >= 2 else { reply(error: "both apps must be running") ; return }
+        if let e = tile(apps) { reply(error: e) } else { reply() }
     case "hud":
         DispatchQueue.main.async { overlay.setHud(msg["text"] as? String ?? "", state: msg["state"] as? String ?? "") }
         reply()
