@@ -1062,7 +1062,9 @@ func handle(_ msg: [String: Any]) {
                 // The active app won't hide, so Finder (which owns the desktop) becomes active first;
                 // its own windows are minimised (a hidden app's windows can't be), then everything else is hidden.
                 let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
-                finder?.activate(options: [])
+                finder?.unhide(); finder?.activate(options: [])
+                for _ in 0..<50 where NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" { usleep(10_000) }
+                usleep(150_000) // its windows come back with it; wait for them before minimising
                 if let finder {
                     minimizedForDesktop = ((axAttr(AXUIElementCreateApplication(finder.processIdentifier), kAXWindowsAttribute) as? [AXUIElement]) ?? [])
                         .filter { axString($0, kAXSubroleAttribute) == "AXStandardWindow" && axAttr($0, kAXMinimizedAttribute) as? Bool != true }
