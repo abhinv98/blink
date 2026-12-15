@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fastPlan } from "../src/fastpath.ts";
+import { appName, closestProfile } from "../src/fastpath.ts";
 
 const step = (t: string) => fastPlan(t)?.steps[0] ?? null;
 
@@ -90,4 +91,14 @@ test("searching the web searches for what you said, not for 'the web'", () => {
 test("links and buttons are pressed by name without a model", () => {
   assert.deepEqual(step("open the Rudyard Kipling link on this page"), { cmd: "press_text", args: { query: "rudyard kipling" } });
   assert.deepEqual(step("click the sign in button"), { cmd: "press_text", args: { query: "sign in" } });
+});
+
+test("side by side: spoken app names and a misheard profile name", () => {
+  assert.equal(appName("Chrome"), "Google Chrome");
+  assert.equal(appName("Opera GX"), "Opera GX");
+  const profiles = [{ dir: "Profile 14", name: "ecultify", email: "" }, { dir: "Profile 54", name: "Yati", email: "" }, { dir: "Profile 15", name: "abhinav", email: "" }];
+  assert.equal(closestProfile("Select Ecultify and open it.", profiles)?.dir, "Profile 14");
+  assert.equal(closestProfile("select eaglify", profiles)?.dir, "Profile 14");
+  assert.equal(closestProfile("the yati one", profiles)?.dir, "Profile 54");
+  assert.equal(closestProfile("whatever", profiles), undefined);
 });

@@ -20,6 +20,9 @@ export const FAST_MODEL = process.env.BLINK_MODEL ?? "claude-haiku-5-5";
 export const SMART_MODEL = process.env.BLINK_SMART_MODEL ?? "claude-sonnet-5-5";
 
 // Planning, writing, multi-part and multi-tab requests go to the stronger model; quick actions stay on the fast one.
+// Work split across apps at once: the main agent only delegates (cheap model); helpers do the looking.
+export const PARALLEL = /\b(same time|simultaneous\w*|parallel|side by side|both|two browsers)\b/i;
+
 // The user telling Blink off: it reacts in character (a sketch) before fixing things.
 export const SCOLD = /\b(you got (it|that|this|some of that|them) wrong|(that|this) was (bad|terrible|awful|rubbish|pathetic|pretty bad|so bad)|bad (job|blink|bot)|you messed (it |that )?up|you (failed|suck)|shame on you|come on,? blink|what was that|useless)\b/i;
 
@@ -29,22 +32,27 @@ export function needsSmart(command: string): boolean {
   return (words >= 20 && /\band\b/.test(command)) || /\b(and then|then|each|every|different|all the .* (versions|years)|versions|compare|plan|architect\w*|diagram|canvas|whiteboard|draw|reply|respond|email|mail|write|draft|summari[sz]e|research|explain|why|figure out|game|games|captcha|robot|play|puzzle|sketch|look at|same time|simultaneous\w*|parallel|both)\b/i.test(command);
 }
 
+// Most recently used first, so the first few are the ones worth offering.
 export function chromeProfiles(): { dir: string; name: string; email: string }[] {
   const file = path.join(homedir(), "Library/Application Support/Google/Chrome/Local State");
   if (!existsSync(file)) return [];
   try {
     const cache = JSON.parse(readFileSync(file, "utf8")).profile?.info_cache ?? {};
-    return Object.entries(cache).map(([dir, v]) => ({ dir, name: String((v as { name?: string }).name ?? ""), email: String((v as { user_name?: string }).user_name ?? "") }));
+    return Object.entries(cache)
+      .map(([dir, v]) => ({ dir, name: String((v as { name?: string }).name ?? ""), email: String((v as { user_name?: string }).user_name ?? ""), used: Number((v as { active_time?: number }).active_time ?? 0) }))
+      .sort((a, b) => b.used - a.used)
+      .map(({ dir, name, email }) => ({ dir, name, email }));
   } catch { return []; }
 }
 
-export type Context = { snapshot?: Reply; page?: Reply; currentApp?: string; situation?: string };
+export type Context = { snapshot?: Reply; page?: Reply; currentApp?: string; situation?: string; desktop?: string };
 
 export type StepTrace = { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed: boolean };
 export type Trace = { calls: { at: number; ttft?: number; end?: number }[]; steps: StepTrace[]; looks: { tool: string; app: string; at: number; ms: number; chars?: number }[] };
 export type TurnStats = {
   ttftMs?: number; firstActionAt?: number; actionsDoneAt?: number; modelCalls: number; steps: number;
   apiMs?: number; result?: string; costUsd?: number; ok: boolean; trace: Trace; waitedForUserMs: number;
+  helpers?: { app: string; model: string; ms: number; costUsd: number; looks: number; steps: number; ok: boolean }[]; // parallel helpers, their share included in costUsd
 };
 const newStats = (): TurnStats => ({ modelCalls: 0, steps: 0, ok: true, waitedForUserMs: 0, trace: { calls: [], steps: [], looks: [] } });
 
@@ -97,7 +105,7 @@ Personality
 - When the user scolds you or says you got something wrong, own it with good humour: react first with draw (a pout sticker that says "boohoo"), then fix it.
 
 Desktop
-- To show, explain or annotate what's on the desktop, call desktop (it hides windows and tells you every icon's position and what each folder holds), then draw: a note with a short summary and arrows from the note to the icons. Put the note in an empty area, away from the icons. The note is on screen for anyone to see: never write credentials, keys, codes, passwords, money or personal documents on it, even as a category ("some private files" at most). "Bring my windows back" -> desktop with show: false.
+- To show, explain or annotate what's on the desktop, call desktop (it hides windows and tells you every icon's position and what each folder holds), then draw: a note with a short summary and arrows from the note to the icons. Keep the note under 45 words. Put the note in an empty area, away from the icons. The note is on screen for anyone to see: never write credentials, keys, codes, passwords, money or personal documents on it, even as a category ("some private files" at most). "Bring my windows back" -> desktop with show: false.
 
 Reply like a friend would, in one short sentence (at most 14 words). Never list steps or say which actions you took. Ask questions only through confirm.`;
 
@@ -108,8 +116,8 @@ function systemPrompt(extra = ""): string {
 }
 
 // Pulls every complete object out of the "steps" array of a tool input that is still streaming in.
-export function completedSteps(buf: string): unknown[] {
-  const at = buf.indexOf('"steps"');
+export function completedSteps(buf: string, key = "steps"): unknown[] {
+  const at = buf.indexOf(`"${key}"`);
   if (at < 0) return [];
   const open = buf.indexOf("[", at);
   if (open < 0) return [];
@@ -196,7 +204,8 @@ export class Agent {
   command = "";
   debug = process.env.BLINK_DEBUG === "1";
   spec: Speculation | null = null; // steps already running while Claude is still writing the rest
-  sketch: { buf: string; lines: number; at: number } | null = null; // a canvas diagram drawn while Claude writes it
+  sketch: { buf: string; lines: number; at: number } | null = null;
+  drawSpec: { buf: string; drawn: number } | null = null; // draw items put on screen as soon as each one is written // a canvas diagram drawn while Claude writes it
 
   focus: Focus;
   name: string; // shown on its ghost cursor; helpers are named after their app
@@ -206,6 +215,27 @@ export class Agent {
   askedProfile = false; // this command already asked which Chrome profile
   constructor(native: Native, focus: Focus, opts: { name?: string; app?: string } = {}) {
     this.native = native; this.focus = focus; this.name = opts.name ?? "blink"; this.app = opts.app;
+  }
+
+  // Hides the windows and lists every desktop icon: name, centre on screen and, for folders, what's inside.
+  async scanDesktop(): Promise<string> {
+    await this.native.call("show_desktop", { on: true });
+    await new Promise((res) => setTimeout(res, 350));
+    const icons = await this.native.call("desktop_icons");
+    const root = path.join(homedir(), "Desktop");
+    const list = ((icons.icons as { name: string; x: number; y: number; w: number; h: number }[]) ?? []).map((ic) => {
+      const at = { name: ic.name, center: [Math.round(ic.x + ic.w / 2), Math.round(ic.y + ic.h / 2)] };
+      try {
+        const full = path.join(root, ic.name);
+        if (!statSync(full).isDirectory()) return { ...at, kind: "file" };
+        const items = readdirSync(full).filter((n) => !n.startsWith("."));
+        const kinds: Record<string, number> = {};
+        for (const n of items) { const ext = path.extname(n).slice(1).toLowerCase() || "folder/other"; kinds[ext] = (kinds[ext] ?? 0) + 1; }
+        const top = Object.entries(kinds).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, n]) => `${n} ${k}`).join(", ");
+        return { ...at, kind: "folder", items: items.length, mostly: top, e: items.slice(0, 3) };
+      } catch { return { ...at, kind: "other" }; }
+    });
+    return JSON.stringify({ screen: process.env.BLINK_SCREEN, icons: list });
   }
 
   // A picture of an app's window (or an enlarged region of it), remembered so clicks can be aimed at its pixels.
@@ -233,7 +263,7 @@ export class Agent {
 
   // Starts helper sessions as soon as a command sounds parallel, so they are warm when the plan arrives.
   prewarmFor(command: string) {
-    if (this.app || !/\b(same time|simultaneous\w*|parallel|side by side|both|two browsers)\b/i.test(command)) return;
+    if (this.app || !PARALLEL.test(command)) return;
     for (const [re, app] of [[/\bchrome\b/i, "Google Chrome"], [/\bopera\b/i, "Opera GX"], [/\bsafari\b/i, "Safari"], [/\barc\b/i, "Arc"]] as const) {
       if (re.test(command)) this.helper(app);
     }
@@ -354,6 +384,19 @@ export class Agent {
     if (!this.canvasOpen) this.mark("canvas sketch starts");
     void this.native.call("canvas", { action: "render", html: CANVAS_HTML, data: { mermaid: lines.slice(0, -1).join("\n"), ...(title && sk.buf.includes('"title":') && partialString(sk.buf, "title") !== null ? { title } : {}), status: "drawing…" } }, 4000);
     this.canvasOpen = true;
+  }
+
+  // Each mark goes on screen the moment its JSON is complete, while Claude writes the next one.
+  // Marks aimed at a window's pixels (app given) wait for the tool call, which knows how to map them.
+  private drawAsItArrives(delta: string) {
+    const d = this.drawSpec!;
+    d.buf += delta;
+    if (/"app"\s*:/.test(d.buf)) return;
+    const items = completedSteps(d.buf, "items");
+    for (; d.drawn < items.length; d.drawn++) {
+      if (!this.stats.firstActionAt) { this.stats.firstActionAt = performance.now(); this.mark("first mark drawn while writing"); }
+      void this.native.call("draw", { items: [items[d.drawn]], ttl: 20000 });
+    }
   }
 
   start() {
@@ -501,6 +544,12 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             title: z.string().optional(), text: z.string().optional(), tail: z.tuple([z.number(), z.number()]).optional(), size: z.number().optional() })),
           ttl: z.number().optional().describe("ms before it fades, default 15000"), clear: z.boolean().optional().describe("remove earlier drawings first"), app: z.string().optional() },
         async ({ items, ttl, clear, app }) => {
+          const early = this.drawSpec?.drawn ?? 0;
+          this.drawSpec = null;
+          if (early && !app) { // already on screen, drawn as it was written
+            if (early < items.length) await this.native.call("draw", { items: items.slice(early), ttl });
+            return text({ ok: true, drawn: items.length });
+          }
           let marks: Record<string, unknown>[] = items;
           if (app) {
             const s = this.shots.get(app.toLowerCase());
@@ -528,24 +577,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         { show: z.boolean() },
         async ({ show }) => {
           if (DRY) return text({ ok: true, dry: true });
-          const r = await this.native.call("show_desktop", { on: show });
-          if (!show) return text(r);
-          await new Promise((res) => setTimeout(res, 450));
-          const icons = await this.native.call("desktop_icons");
-          const root = path.join(homedir(), "Desktop");
-          const list = ((icons.icons as { name: string; x: number; y: number; w: number; h: number }[]) ?? []).map((ic) => {
-            const at = { name: ic.name, center: [Math.round(ic.x + ic.w / 2), Math.round(ic.y + ic.h / 2)] };
-            try {
-              const full = path.join(root, ic.name);
-              if (!statSync(full).isDirectory()) return { ...at, kind: "file" };
-              const items = readdirSync(full).filter((n) => !n.startsWith("."));
-              const kinds: Record<string, number> = {};
-              for (const n of items) { const ext = path.extname(n).slice(1).toLowerCase() || "folder/other"; kinds[ext] = (kinds[ext] ?? 0) + 1; }
-              const top = Object.entries(kinds).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, n]) => `${n} ${k}`).join(", ");
-              return { ...at, kind: "folder", items: items.length, mostly: top, examples: items.slice(0, 4) };
-            } catch { return { ...at, kind: "other" }; }
-          });
-          return text({ screen: process.env.BLINK_SCREEN, icons: list });
+          if (!show) return text(await this.native.call("show_desktop", { on: false }));
+          return text(await this.scanDesktop());
         }),
       ...(this.app ? [] : [tool("parallel", "Do two or three tasks at the same time, each in its own app (e.g. Google Chrome and Opera GX) by its own helper. Opens each url, puts the windows side by side so the user can watch, and waits for all of them. Write each task as a full instruction to the helper.",
         { tasks: z.array(z.object({ app: z.string(), url: z.string().optional(), task: z.string() })).min(2).max(3) },
@@ -559,7 +592,11 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           }
           const results = await Promise.all(tasks.map(async (t, i) => {
             await helpers[i].ready;
-            const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. ${t.url ? `${t.url} is already open in ${t.app}'s front window, side by side with the other helper's window: don't open it again. ` : ""}Work only in ${t.app}; pass app: "${t.app}" to every tool. Start with look. Be quick: act on what you see, batch clicks, and stop after about 3 minutes if it's a game. Another helper works in the other window at the same time: never touch it.)`, { currentApp: t.app }, true);
+            const hard = /\b(game|games|puzzle|play|level|levels|chess|sudoku|tic.?tac|crossword)\b/i.test(t.task); // reasoning about pictures: the stronger model
+            const began = performance.now();
+            const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. ${t.url ? `${t.url} is already open in ${t.app}'s front window, side by side with the other helper's window: don't open it again. ` : ""}Work only in ${t.app}; pass app: "${t.app}" to every tool. Start with look. Be quick: act on what you see, batch clicks, and stop after about 3 minutes if it's a game. Another helper works in the other window at the same time: never touch it.)`, { currentApp: t.app }, hard);
+            (this.stats.helpers ??= []).push({ app: t.app, model: helpers[i].agent.model, ms: Math.round(performance.now() - began), costUsd: st.costUsd ?? 0,
+              looks: st.trace.looks.length, steps: st.steps, ok: st.ok });
             return `${t.app}: ${st.ok ? "" : "(failed) "}${st.result ?? ""}`;
           }));
           return text(results.join("\n"));
@@ -619,6 +656,9 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             if (ev.content_block.type === "tool_use" && ev.content_block.name.endsWith("__do") && !this.warming) {
               this.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
             }
+            if (ev.content_block.type === "tool_use" && ev.content_block.name.endsWith("__draw") && !this.warming && !DRY) {
+              this.drawSpec = { buf: "", drawn: 0 };
+            }
             if (ev.content_block.type === "tool_use" && ev.content_block.name.endsWith("__canvas") && !this.warming && !DRY) {
               this.sketch = { buf: "", lines: 0, at: 0 };
             }
@@ -627,6 +667,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             if (c && c.end === undefined) c.end = Math.round(performance.now() - this.sentAt);
           } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.spec) {
             this.speculate(ev.delta.partial_json);
+          } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.drawSpec) {
+            this.drawAsItArrives(ev.delta.partial_json);
           } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.sketch) {
             this.drawAsWritten(ev.delta.partial_json);
           } else if (ev.type === "content_block_stop") {
@@ -637,7 +679,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         } else if (m.type === "result") {
           this.stats.apiMs = m.duration_api_ms;
           const total = m.total_cost_usd ?? 0;
-          this.stats.costUsd = total >= this.costSoFar ? total - this.costSoFar : total;
+          this.stats.costUsd = (total >= this.costSoFar ? total - this.costSoFar : total) + (this.stats.helpers ?? []).reduce((a, h) => a + h.costUsd, 0);
           this.costSoFar = total;
           this.stats.ok = m.subtype === "success";
           this.stats.result = m.subtype === "success" ? m.result : m.subtype;
@@ -675,6 +717,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     else if (ctx.currentApp) context += `\n\nThe user's current app: ${ctx.currentApp}.`;
     if (SCOLD.test(command)) context += "\n\nThe user is telling you off, and a pouting face saying \"boohoo\" is already on screen. Reply with one cheeky, apologetic sentence and stop: don't draw, and don't retry anything unless they ask.";
     if (this.canvasOpen) context += "\n\nThe canvas is open: treat this as input to the diagram unless it is clearly another command.";
+    if (ctx.desktop) context += `\n\nThe desktop is already showing (windows hidden): don't call desktop, go straight to draw. Icons:\n${ctx.desktop}`;
     if (ctx.snapshot?.ok) context += `\n\nSnapshot of ${ctx.snapshot.app} (${ctx.snapshot.window}):\n${ctx.snapshot.tree}`;
     if (ctx.page?.ok) context += `\n\nPage text of ${ctx.page.app} (${ctx.page.window}${ctx.page.url ? ` — ${ctx.page.url}` : ""}):\n${ctx.page.text}`;
     const done = new Promise<TurnStats>((resolve) => (this.finishTurn = resolve));

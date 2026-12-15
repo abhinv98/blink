@@ -8,8 +8,8 @@ import { existsSync, mkdirSync, appendFileSync, createReadStream } from "node:fs
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
-import { fastPlan, normalize } from "./fastpath.ts";
-import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD } from "./agent.ts";
+import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
+import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY } from "./agent.ts";
 import { Focus } from "./focus.ts";
 
 const args = new Set(process.argv.slice(2));
@@ -39,18 +39,22 @@ void native.call("canvas", { action: "preload", html: CANVAS_HTML }); // so "ope
 const focus = new Focus(native);
 let pendingConfirm: ((answer: string) => void) | null = null; // a confirm question from Claude waiting for your answer
 let agent: Agent | null = null;
+// Asks you something on the island and waits for the spoken (or typed) answer.
+function ask(question: string, options?: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    native.hud([question, ...(options ?? [])].join("\u001f"), "confirm"); // the island shows the options as chips
+    console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
+    const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
+    pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
+  });
+}
 if (USE_AGENT) {
   const scr = await native.call("screen");
   if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`;
   agent = new Agent(native, focus);
   agent.onText = (t) => native.hud(t, "done");
   agent.onActionsDone = () => native.hud("Done", "done");
-  agent.askUser = (question, options) => new Promise((resolve) => {
-    native.hud([question, ...(options ?? [])].join("\u001f"), "confirm"); // the island shows the options as chips
-    console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
-    const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
-    pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
-  });
+  agent.askUser = ask;
   agent.start();
   const warmMs = await agent.warm();
   console.log(dim(`Claude session warm in ${sec(warmMs)}`));
@@ -136,9 +140,12 @@ type Audit = {
   speech?: { spokeMs: number; endpointMs: number };
   t: { routeMs: number; snapshotWaitMs?: number; snapshot?: string; ttftMs?: number; firstActionMs?: number; actionsDoneMs: number; replyMs?: number; afterStoppedMs: number };
   modelCalls?: number; steps: { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed?: boolean }[];
-  looks?: Trace["looks"]; calls?: Trace["calls"];
+  looks?: Trace["looks"]; calls?: Trace["calls"]; helpers?: { app: string; model: string; ms: number; costUsd: number; looks: number; steps: number; ok: boolean }[];
 };
 function writeAudit(a: Audit) { appendFileSync(LOG, JSON.stringify(a) + "\n"); }
+
+const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
+const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 
 // ---------- one request ----------
 let inflight = 0;
@@ -167,6 +174,52 @@ async function run(h: Heard) {
     writeAudit({ ...base, path: "fast", ok: r.ok, result: show ? "canvas show" : "canvas hide", error: r.error, steps: [{ action: "canvas", target: show ? "show" : "hide", at: 0, ms: r.ms, ok: r.ok }],
       t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
     console.log(`⚡ canvas ${show ? "open" : "closed"}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+    return;
+  }
+  // "bring my windows back": the desktop view ends, drawings go, no model needed
+  if (WINDOWS_BACK.test(h.text)) {
+    const [r]: Reply[] = DRY ? [{ id: 0, ok: true, ms: 0 }] : await Promise.all([native.call("show_desktop", { on: false }), native.call("draw", { clear: true })]);
+    const msg = r.ok ? "Windows are back." : `Couldn't bring them back: ${r.error}`;
+    native.hud(msg, r.ok ? "done" : "error");
+    writeAudit({ ...base, path: "fast", ok: r.ok, result: msg, steps: [{ action: "show_desktop", target: "off", at: 0, ms: r.ms, ok: r.ok, error: r.error }],
+      t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+    console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+    return;
+  }
+  // "open Chrome and Opera GX side by side": no model needed, only the profile question when Chrome has several
+  const side = agent?.canvasOpen ? null : h.text.match(/\b(?:open|put|bring up|show)\s+(?:up\s+)?(.+?)\s+and\s+(.+?)\s+side[- ]by[- ]side\b/i);
+  if (side) {
+    const apps = [side[1], side[2]].map(appName);
+    let waited = 0, label = apps.join(" and ");
+    const steps: Audit["steps"] = [];
+    for (const app of apps) {
+      let profile: { dir: string; name: string } | undefined;
+      if (app === "Google Chrome") {
+        const profiles = chromeProfiles();
+        profile = profiles.find((p) => p.name.length > 2 && nt.includes(normalize(p.name)));
+        if (!profile && profiles.length > 1) {
+          const options = [...new Map(profiles.map((p) => [p.name.toLowerCase(), p])).values()].slice(0, 4);
+          const w0 = performance.now();
+          const answer = await ask("Which Chrome profile should I open?", options.map((p) => p.name));
+          waited += performance.now() - w0;
+          profile = closestProfile(answer, profiles) ?? options[0];
+        }
+        if (profile) label = label.replace("Google Chrome", `Chrome (${profile.name})`);
+      }
+      const at = performance.now();
+      const r = DRY ? { id: 0, ok: true, ms: 0 } : await native.call("open_app", { name: app, profile: profile?.dir });
+      steps.push({ action: "open_app", target: app, at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
+    }
+    await new Promise((r) => setTimeout(r, 700)); // new windows appear
+    const at = performance.now();
+    const r = DRY ? { id: 0, ok: true, ms: 0 } : await native.call("tile", { apps });
+    steps.push({ action: "tile", target: apps.join(" | "), at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
+    const ok = steps.every((s) => s.ok);
+    const msg = ok ? `${label} are side by side.` : `Couldn't put them side by side: ${r.error ?? steps.find((s) => !s.ok)?.error}`;
+    native.hud(msg, ok ? "done" : "error");
+    const after = Date.now() - stopped - waited;
+    writeAudit({ ...base, path: "fast", ok, result: msg, steps, waitedForYouMs: Math.round(waited), t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0 - waited), afterStoppedMs: Math.round(after) } });
+    console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0 - waited)}ms (not counting ${sec(waited)} waiting for you)`)}`);
     return;
   }
   const plan = agent?.canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
@@ -234,12 +287,17 @@ async function run(h: Heard) {
   lastClaude = me;
   // Questions about a page: read it now, in parallel with the snapshot, so Claude can answer in one call.
   const target = namedApp(h.text) ?? currentApp(front);
-  const pageP = target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
+  const forDesktop = DESKTOP.test(h.text);
+  const pageP = !forDesktop && target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
     ? native.call("text", { app: target, max: 6000, settle: true }, 3500) : undefined;
-  const [look, page, situ] = await Promise.all([takeSnapshot(h.text), pageP, situation(h.text, front)]);
-  const smart = needsSmart(h.text) || agent.canvasOpen;
+  // "show me my desktop and…": windows go away and the icons are read now, so Claude can draw straight away
+  const desktopP = forDesktop && !DRY ? agent.scanDesktop() : undefined;
+  const [look, page, situ, desktop] = await Promise.all([forDesktop ? { snap: undefined, waitedMs: 0, note: "" } : takeSnapshot(h.text), pageP, situation(h.text, front), desktopP]);
+  // a split-up job only needs delegating (cheap model); the helpers pick their own
+  const delegating = PARALLEL.test(h.text) && (h.text.match(/\b(chrome|opera|safari|arc|firefox|brave|edge|finder|notes|slack)\b/gi) ?? []).length >= 2;
+  const smart = (needsSmart(h.text) && !delegating && !desktop) || agent.canvasOpen; // desktop notes: the quick model writes them fine
   const sentPerf = performance.now();
-  const s = await agent.send(h.text, { snapshot: look.snap, page, currentApp: target, situation: situ }, smart);
+  const s = await agent.send(h.text, { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop }, smart);
   const end = performance.now();
   const actionsDone = s.actionsDoneAt ?? end;
   const afterStopped = Math.round(Date.now() - (end - actionsDone) - stopped - s.waitedForUserMs);
@@ -247,7 +305,7 @@ async function run(h: Heard) {
   const shift = Math.round(sentPerf - p0); // trace times are relative to sending to Claude; the log is relative to the request
   writeAudit({
     ...base, path: "claude", ok: s.ok && !me.superseded, result: s.result, error: me.superseded ? "superseded: merged into the next utterance" : s.ok ? undefined : s.result,
-    superseded: me.superseded || undefined, merged: h.merged, fastTried, namedApp: namedApp(h.text), model: agent.model, smart, costUsd: s.costUsd,
+    superseded: me.superseded || undefined, merged: h.merged, fastTried, namedApp: namedApp(h.text), model: agent.model, smart, costUsd: s.costUsd, helpers: s.helpers,
     preRead: page ? { app: String(page.app ?? ""), chars: Number(page.chars ?? 0), ms: page.ms, ok: page.ok } : undefined,
     t: { routeMs: Math.round(sentPerf - p0 - look.waitedMs), snapshotWaitMs: look.waitedMs, snapshot: look.note, ttftMs: s.ttftMs,
       firstActionMs: fromStart(s.firstActionAt), actionsDoneMs: fromStart(actionsDone)!, replyMs: fromStart(end), afterStoppedMs: afterStopped },

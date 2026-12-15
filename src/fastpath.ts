@@ -133,3 +133,25 @@ export function fastPlan(raw: string): Plan | null {
   }
   return null;
 }
+
+// Spoken app names to real ones.
+export function appName(spoken: string): string {
+  const s = normalize(spoken).replace(/^(the|my)\s+/, "");
+  if (/^(google )?chrome$/.test(s)) return "Google Chrome";
+  if (/^opera( gx)?$/.test(s)) return "Opera GX";
+  return spoken.trim().replace(/[.,]$/, "");
+}
+
+// The profile a spoken answer means, forgiving mishearing ("eaglify" -> ecultify): letter-pair overlap with each name.
+export function closestProfile(answer: string, profiles: { dir: string; name: string; email: string }[]) {
+  const pairs = (w: string) => new Set([...w.toLowerCase().replace(/[^a-z0-9]/g, "")].map((c, i, a) => c + (a[i + 1] ?? "")).slice(0, -1));
+  const words = normalize(answer).split(" ").filter((w) => w.length > 2 && !/^(select|open|the|one|profile|please|and|use|it)$/.test(w));
+  let best: { p: (typeof profiles)[number]; score: number } | undefined;
+  for (const p of profiles) for (const w of words) {
+    const a = pairs(w), b = pairs(p.name);
+    const score = (2 * [...a].filter((x) => b.has(x)).length) / Math.max(1, a.size + b.size);
+    if (!best || score > best.score) best = { p, score };
+  }
+  return best && best.score >= 0.3 ? best.p : undefined;
+}
+
