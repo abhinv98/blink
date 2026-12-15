@@ -61,7 +61,8 @@ final class Overlay: NSObject, WKNavigationDelegate {
     private func call(_ fn: String, _ arg: Any) {
         guard let data = try? JSONSerialization.data(withJSONObject: [arg], options: [.fragmentsAllowed]),
               let json = String(data: data, encoding: .utf8) else { return }
-        let js = "window.blink && window.blink.\(fn)(...\(json))"
+        // the page may still be starting up: calls wait in window.__blinkQueue until it is ready
+        let js = "window.blink ? window.blink.\(fn)(...\(json)) : (window.__blinkQueue = window.__blinkQueue || []).push([\"\(fn)\", \(json)])"
         if loaded { web.evaluateJavaScript(js) } else { queue.append(js) }
     }
 
@@ -675,7 +676,7 @@ let keyCodes: [String: CGKeyCode] = [
     "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
     "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51,
     "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
-    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "forwarddelete": 117]
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111, "forwarddelete": 117]
 
 func post(_ e: CGEvent, pid: pid_t?) { if let pid { e.postToPid(pid) } else { e.post(tap: .cghidEventTap) } }
 
@@ -754,25 +755,33 @@ func frontWindow(of app: NSRunningApplication) -> (id: Int, frame: CGRect)? {
 }
 
 // A JPEG of one window, scaled so 1 image pixel = 1 screen point: the caller adds the window origin to aim.
-func windowShot(_ app: NSRunningApplication, maxWidth: CGFloat = 1280) -> [String: Any]? {
+// crop: a region in window points (top-left origin) to look at closely, enlarged up to `zoom` times.
+func windowShot(_ app: NSRunningApplication, maxWidth: CGFloat = 1280, crop: CGRect? = nil, zoom: CGFloat = 1) -> [String: Any]? {
     guard let w = frontWindow(of: app) else { return nil }
     let raw = NSTemporaryDirectory() + "blink-shot-\(w.id).png"
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     p.arguments = ["-x", "-o", "-l\(w.id)", raw]
     try? p.run(); p.waitUntilExit()
-    guard let img = NSImage(contentsOfFile: raw) else { return nil }
-    let scale = min(1, maxWidth / w.frame.width)
-    let size = NSSize(width: (w.frame.width * scale).rounded(), height: (w.frame.height * scale).rounded())
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: raw)), let full = NSBitmapImageRep(data: data)?.cgImage else { return nil }
+    let px = CGFloat(full.width) / w.frame.width // pixels per point (2 on Retina)
+    let region = (crop ?? CGRect(origin: .zero, size: w.frame.size)).intersection(CGRect(origin: .zero, size: w.frame.size))
+    guard !region.isEmpty, let cut = full.cropping(to: CGRect(x: region.minX * px, y: region.minY * px, width: region.width * px, height: region.height * px)) else { return nil }
+    let scale = crop == nil ? min(1, maxWidth / region.width) : min(zoom, maxWidth / region.width)
+    let size = NSSize(width: (region.width * scale).rounded(), height: (region.height * scale).rounded())
     let out = NSImage(size: size)
-    out.lockFocus(); img.draw(in: NSRect(origin: .zero, size: size)); out.unlockFocus()
+    out.lockFocus()
+    NSGraphicsContext.current?.imageInterpolation = .high
+    NSImage(cgImage: cut, size: region.size).draw(in: NSRect(origin: .zero, size: size))
+    out.unlockFocus()
     guard let tiff = out.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
           let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else { return nil }
     let path = NSTemporaryDirectory() + "blink-shot-\(w.id).jpg"
     try? jpg.write(to: URL(fileURLWithPath: path))
-    return ["path": path, "x": w.frame.minX, "y": w.frame.minY, "w": w.frame.width, "h": w.frame.height, "scale": scale]
+    return ["path": path, "x": w.frame.minX + region.minX, "y": w.frame.minY + region.minY, "w": region.width, "h": region.height, "scale": scale]
 }
 
 // One real cursor, several agents: every mouse gesture runs alone, start to finish.
+var hiddenForDesktop: [NSRunningApplication] = []
 let mouseLock = NSLock()
 func mouseEvent(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
     let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
@@ -780,9 +789,16 @@ func mouseEvent(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
     e?.post(tap: .cghidEventTap)
 }
 // points: screen points with the pause before each (ms). A stroke presses at the first point and lifts at the last.
-func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: String?, enter: Bool) {
+func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: String?, enter: Bool, app: NSRunningApplication? = nil) {
     mouseLock.lock(); defer { mouseLock.unlock() }
     guard let first = points.first?.0 else { return }
+    // Two agents share one mouse: a click on a window that isn't in front only brings it forward (and is lost),
+    // and keys go to whatever is in front. So the target app comes to the front first, inside the lock.
+    if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+        app.activate(options: [])
+        for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier { usleep(10_000) }
+        usleep(60_000)
+    }
     mouseEvent(.mouseMoved, first); usleep(25_000)
     switch action {
     case "move": break
@@ -793,11 +809,14 @@ func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: Stri
         mouseEvent(.leftMouseDown, first)
         for (pt, wait) in points.dropFirst() { usleep(useconds_t(max(1, wait) * 1000)); mouseEvent(.leftMouseDragged, pt) }
         usleep(30_000); mouseEvent(.leftMouseUp, points.last!.0)
-    default:
-        mouseEvent(.leftMouseDown, first); usleep(45_000); mouseEvent(.leftMouseUp, first)
+    default: // click every point given, in order (a grid of squares in one go)
+        for (i, (pt, _)) in points.enumerated() {
+            if i > 0 { mouseEvent(.mouseMoved, pt); usleep(70_000) }
+            mouseEvent(.leftMouseDown, pt); usleep(45_000); mouseEvent(.leftMouseUp, pt)
+        }
     }
-    if let t = typeAfter, !t.isEmpty { usleep(120_000); typeText(t, pid: nil) }
-    if enter { usleep(60_000); _ = pressCombo("enter", pid: nil) }
+    if let t = typeAfter, !t.isEmpty { usleep(120_000); typeText(t, pid: app?.processIdentifier) }
+    if enter { usleep(60_000); _ = pressCombo("enter", pid: app?.processIdentifier) }
 }
 
 // Puts two apps' front windows side by side on the main screen (left half, right half).
@@ -805,10 +824,11 @@ func tile(_ apps: [NSRunningApplication]) -> String? {
     guard let screen = NSScreen.main else { return "no screen" }
     let full = screen.frame, vis = screen.visibleFrame
     let top = full.maxY - vis.maxY, width = (vis.width / CGFloat(apps.count)).rounded(.down)
+    let leave = CGFloat(Double(ProcessInfo.processInfo.environment["BLINK_TILE_BOTTOM"] ?? "0") ?? 0) // room kept free at the bottom
     for (i, app) in apps.enumerated() {
         let el = prepared(app)
         guard let w = axElement(el, kAXFocusedWindowAttribute) ?? axElement(el, kAXMainWindowAttribute) else { return "\(app.localizedName ?? "app") has no window" }
-        var pos = CGPoint(x: vis.minX + CGFloat(i) * width, y: top), size = CGSize(width: width, height: vis.height)
+        var pos = CGPoint(x: vis.minX + CGFloat(i) * width, y: top), size = CGSize(width: width, height: vis.height - leave)
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
         AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
@@ -1027,12 +1047,41 @@ func handle(_ msg: [String: Any]) {
             if let err { reply(error: (err[NSAppleScript.errorMessage] as? String) ?? "applescript error") }
             else { reply(["result": out?.stringValue ?? ""]) }
         }
+    case "show_desktop":
+        // on: hide every app with windows so the desktop shows (remembering which); off: bring exactly those back.
+        DispatchQueue.main.async {
+            if msg["on"] as? Bool ?? true {
+                let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != getpid() }
+                hiddenForDesktop = apps
+                for a in apps { a.hide() }
+                reply(["hid": apps.compactMap { $0.localizedName }])
+            } else {
+                for a in hiddenForDesktop { a.unhide() }
+                reply(["restored": hiddenForDesktop.compactMap { $0.localizedName }])
+                hiddenForDesktop = []
+            }
+        }
+    case "desktop_icons":
+        // The icons on the desktop and where they are on screen, from Finder's accessibility tree.
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { reply(error: "Finder isn't running"); return }
+        let root = AXUIElementCreateApplication(finder.processIdentifier)
+        var icons: [[String: Any]] = []
+        for el in (axAttr(root, kAXChildrenAttribute) as? [AXUIElement]) ?? [] where (axString(el, kAXDescriptionAttribute) ?? axString(el, kAXTitleAttribute)) == "desktop" {
+            for g in (axAttr(el, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                for icon in (axAttr(g, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                    guard let name = axString(icon, kAXTitleAttribute), let f = axFrame(icon) else { continue }
+                    icons.append(["name": name, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height])
+                }
+            }
+        }
+        reply(["icons": icons])
     case "screen":
         let f = NSScreen.main?.frame ?? .zero
         reply(["w": f.width, "h": f.height])
     case "window_shot":
         guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
-        if let shot = windowShot(app, maxWidth: CGFloat(msg["maxWidth"] as? Double ?? 1280)) { reply(shot) } else { reply(error: "no visible window (or Screen Recording permission missing)") }
+        let c = (msg["crop"] as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
+        if let shot = windowShot(app, maxWidth: CGFloat(msg["maxWidth"] as? Double ?? 1280), crop: c, zoom: CGFloat(msg["zoom"] as? Double ?? 2.5)) { reply(shot) } else { reply(error: "no visible window (or Screen Recording permission missing)") }
     case "mouse":
         // x, y and points are screen points (top-left origin)
         let action = msg["action"] as? String ?? "click"
@@ -1046,7 +1095,7 @@ func handle(_ msg: [String: Any]) {
         }
         if let f = pts.first?.0 { DispatchQueue.main.async { overlay.ghost(agent, x: f.x, y: f.y, color: colorFor(agent), label: msg["label"] as? String ?? action) } }
         workQueue.async {
-            mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, enter: msg["enter"] as? Bool ?? false)
+            mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, enter: msg["enter"] as? Bool ?? false, app: runningApp(msg["app"]))
             reply(["points": pts.count])
         }
         return

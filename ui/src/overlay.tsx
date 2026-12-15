@@ -8,7 +8,7 @@ import { Sketches, type Drawing, type Mark } from "./sketch"
 import { CursorSvg } from "./cursor"
 
 type Phase = "idle" | "listening" | "thinking" | "acting" | "done" | "error" | "confirm"
-type Island = { phase: Phase; title: string; text: string; steps: string[]; hint: string; seq: number }
+type Island = { phase: Phase; title: string; text: string; steps: string[]; hint: string; seq: number; both?: boolean }
 type Ghost = { name: string; x: number; y: number; label: string; color: string; seq: number }
 type Box = { id: number; x: number; y: number; w: number; h: number; label: string }
 
@@ -49,9 +49,10 @@ export function Overlay() {
               const waiting = /^(Listening|Answer: yes or no)/.test(text)
               return { phase: "listening", title: "", steps: [], text: waiting ? "" : text, hint: waiting ? text : "", seq: s.phase === "listening" ? s.seq : seq }
             }
-            case "command": return { phase: "thinking", title: text, text: "", steps: [], hint: "", seq }
+            case "command": return { phase: "thinking", title: text, text: "", steps: [], hint: "", seq, both: false }
             case "fast": return { phase: "acting", title: text, text: "", steps: [text], hint: "", seq }
-            case "agent": return { ...s, phase: "acting", title: s.title || text, steps: open ? [...s.steps, text].slice(-6) : [text], seq: s.phase === "acting" ? s.seq : seq }
+            // steps aren't shown (the island stays human); helpers working at once are
+            case "agent": return { ...s, phase: "acting", title: s.title || text, both: s.both || /^Splitting| · /.test(text), steps: [], seq: s.phase === "acting" ? s.seq : seq }
             case "confirm": return { ...s, phase: "confirm", text, seq }
             case "error": later(4500); return { ...s, phase: "error", title: open ? s.title : "", text, seq }
             default: {
@@ -82,6 +83,8 @@ export function Overlay() {
         window.setTimeout(() => setBoxes((all) => all.filter((x) => x.id !== id)), 4500)
       },
     }
+    const early = (window as unknown as { __blinkQueue?: [string, unknown[]][] }).__blinkQueue ?? []
+    for (const [fn, args] of early.splice(0)) window.blink[fn]?.(...(args as [unknown]))
     if (location.search.includes("demo")) demo()
   }, [])
 
@@ -144,8 +147,8 @@ function sizeFor(s: Island): IslandSize {
     case "idle": return { w: 0, h: 0, r: 22 }
     case "listening": return s.text ? bar : pill
     case "thinking": return bar
-    case "acting": return s.steps.length > 1 ? { w: 460, h: 62 + Math.min(4, s.steps.length) * 24, r: 28 } : bar
-    case "confirm": return { w: 460, h: 84 + Math.min(3, Math.ceil(s.text.length / 50)) * 20, r: 28 }
+    case "acting": return bar
+    case "confirm": return { w: 480, h: 84 + Math.min(3, Math.ceil(s.text.split("\u001f")[0].length / 50)) * 20 + (s.text.split("\u001f").length > 4 ? 30 : 0), r: 28 }
     default: {
       if (s.text.length > LONG) {
         const lines = Math.min(5, Math.ceil(s.text.length / 64)) // about 64 characters a line at this width
@@ -167,35 +170,19 @@ function IslandBody({ island: s, level }: { island: Island; level: number[] }) {
   if (s.phase === "thinking") return (
     <Row icon={<Spinner />}><Title>{s.title}</Title><p className="shimmer text-[13px] font-medium">Thinking</p></Row>
   )
-  if (s.phase === "acting") {
-    if (s.steps.length <= 1) return <Row icon={<Spinner />}><Title>{s.steps[0] ?? s.title}</Title>{s.title && s.title !== s.steps[0] && <Sub>{s.title}</Sub>}</Row>
-    return (
-      <div className="flex h-full flex-col px-5 py-4">
-        <Title>{s.title}</Title>
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {s.steps.slice(-4).map((step, i, all) => {
-            const current = i === all.length - 1
-            return (
-              <motion.li key={step + i} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness, damping }}
-                className={`flex items-center gap-2 text-[13px] ${current ? "text-white" : "text-white/45"}`}>
-                <span className="grid h-4 w-4 shrink-0 place-items-center">{current ? <Spinner small /> : <Check small />}</span>
-                <span className="truncate">{step}</span>
-              </motion.li>
-            )
-          })}
-        </ul>
-      </div>
-    )
-  }
+  if (s.phase === "acting") return (
+    <Row icon={<Spinner />}><Title>{s.title}</Title><p className="shimmer text-[13px] font-medium">{s.both ? "Doing both at once" : "On it"}</p></Row>
+  )
   if (s.phase === "confirm") return (
     <div className="flex h-full flex-col gap-3 px-5 py-4">
       <div className="flex gap-3">
         <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-amber-400 text-[13px] font-bold text-black">?</span>
-        <p className="line-clamp-3 text-[14.5px] font-medium leading-snug">{s.text.replace(/\s*\(say yes or no\)\s*$/, "")}</p>
+        <p className="line-clamp-3 text-[14.5px] font-medium leading-snug">{s.text.split("\u001f")[0]}</p>
       </div>
-      <div className="flex items-center gap-2 pl-9 text-[12.5px] font-semibold">
-        <span className="rounded-full bg-emerald-400 px-3 py-1 text-emerald-950">Yes</span>
-        <span className="rounded-full bg-white/15 px-3 py-1 text-white">No</span>
+      <div className="flex flex-wrap items-center gap-2 pl-9 text-[12.5px] font-semibold">
+        {(s.text.split("\u001f").slice(1).length ? s.text.split("\u001f").slice(1) : ["Yes", "No"]).map((o, i) => (
+          <span key={o} className={`rounded-full px-3 py-1 ${i === 0 ? "bg-emerald-400 text-emerald-950" : "bg-white/15 text-white"}`}>{o}</span>
+        ))}
         <span className="ml-1 font-medium text-white/45">say it</span>
       </div>
     </div>

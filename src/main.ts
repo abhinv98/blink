@@ -4,7 +4,7 @@
 //   node src/main.ts --no-agent fast path only (no Claude)
 // Every request is written to logs/audit.jsonl with a full timing breakdown; `npm run report` summarises it.
 import { pttKeyName } from "./config.ts"; // first: loads settings before other modules read them
-import { existsSync, mkdirSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, appendFileSync, createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
@@ -45,8 +45,8 @@ if (USE_AGENT) {
   agent = new Agent(native, focus);
   agent.onText = (t) => native.hud(t, "done");
   agent.onActionsDone = () => native.hud("Done", "done");
-  agent.askUser = (question) => new Promise((resolve) => {
-    native.hud(question, "confirm");
+  agent.askUser = (question, options) => new Promise((resolve) => {
+    native.hud([question, ...(options ?? [])].join("\u001f"), "confirm"); // the island shows the options as chips
     console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
     const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
     pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
@@ -225,6 +225,7 @@ async function run(h: Heard) {
     return;
   }
   native.hud(h.text, "command");
+  agent.prewarmFor(h.text); // helpers start now, while the main agent is still planning
   const me = { text: h.text, final: h.final, superseded: false };
   lastClaude = me;
   // Questions about a page: read it now, in parallel with the snapshot, so Claude can answer in one call.
@@ -286,6 +287,9 @@ native.on("partial", (e) => { lastPartial = e.t as number; if (!paused) native.h
 native.on("final", (e) => {
   const h: Heard = { text: e.text as string, input: "voice", speechStart, lastPartial, final: e.t as number };
   speechStart = lastPartial = undefined;
+  onFinal(h);
+});
+function onFinal(h: Heard) {
   const n = normalize(h.text);
   if (!paused && PAUSE.test(n)) { paused = true; native.hud("Paused. Say “resume listening”", "done"); console.log(dim("⏸ paused (say \"resume listening\")")); return; }
   if (paused) {
@@ -317,7 +321,7 @@ native.on("final", (e) => {
     h.text = `${lastClaude.text} ${h.text}`;
   }
   void handle(h);
-});
+}
 native.on("hold", (e) => { if (!paused) native.hud(`… ${e.word}`, "listening"); });
 native.on("listening", (e) => console.log(dim(`listening (${e.locale}, ${e.onDevice ? "on-device" : "server"} recognition, ${MODE === "ptt" ? "push-to-talk" : `${MODE} mode, ${SPEECH_SILENCE_MS}ms endpoint`})`)));
 native.on("ptt_down", () => { void startPrefetch(); native.hud(pendingConfirm ? "Answer: yes or no…" : `Listening… release ${pttKeyName()} to send`, "listening"); });
@@ -353,15 +357,35 @@ if (VOICE) console.log(MODE === "ptt"
 
 // Typed commands take the same path.
 const rl = createInterface({ input: process.stdin });
-rl.on("line", (line) => {
+// BLINK_INPUT=<fifo>: commands can also arrive through a pipe (recorded demos drive Blink this way).
+if (process.env.BLINK_INPUT) createInterface({ input: createReadStream(process.env.BLINK_INPUT) }).on("line", onLine);
+rl.on("line", onLine);
+function onLine(line: string) {
   const text = line.trim();
   if (!text) return;
   if (PAUSE.test(normalize(text))) { paused = true; console.log(dim("⏸ voice paused (type \"resume listening\")")); return; }
   if (RESUME.test(normalize(text))) { paused = false; console.log(dim("▶ voice listening again")); return; }
+  // "voice:<ms>:<words>" plays a spoken command through the voice pipeline: the island shows the words arriving
+  // over <ms>, as push-to-talk would, then it is handled exactly like speech (demos and tests without a microphone).
+  const sim = text.match(/^voice:(\d+):(.+)$/);
+  if (sim) { void simulateVoice(sim[2], Number(sim[1])); return; }
   if (pendingConfirm) { pendingConfirm(text); return; }
   if (STOP.test(normalize(text))) { void stopAll({ text, input: "typed", final: Date.now() }); return; }
   void handle({ text, input: "typed", final: Date.now() });
-});
+}
+async function simulateVoice(words: string, ms: number) {
+  const start = Date.now();
+  native.hud(`Listening… release ${pttKeyName()} to send`, "listening");
+  void startPrefetch();
+  const list = words.split(" ");
+  for (let i = 1; i <= list.length; i++) {
+    await new Promise((r) => setTimeout(r, ms / list.length));
+    lastPartial = Date.now();
+    native.hud(list.slice(0, i).join(" "), "listening");
+  }
+  await new Promise((r) => setTimeout(r, 120)); // the key comes up
+  onFinal({ text: words, input: "voice", speechStart: start, lastPartial, final: Date.now() });
+}
 rl.on("close", () => {
   if (VOICE) return;
   const quit = setInterval(() => { if (inflight === 0) { clearInterval(quit); native.close(); process.exit(0); } }, 100);
