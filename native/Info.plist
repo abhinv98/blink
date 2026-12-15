@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.blink.blinkd</string>
+	<key>CFBundleName</key>
+	<string>blinkd</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Blink listens for your voice commands.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Blink turns your voice into commands on this Mac, on-device.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Blink controls apps you ask it to.</string>
+</dict>
+</plist>

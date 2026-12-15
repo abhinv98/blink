@@ -1,0 +1,25 @@
+{
+  "name": "blink",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Voice-driven, lightning-fast Mac control for AI agents",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "setup": "node src/setup.ts",
+    "build:native": "sh scripts/build-native.sh",
+    "start": "node src/main.ts",
+    "text": "node src/main.ts --text",
+    "test": "node --test test/*.test.ts",
+    "report": "node src/report.ts",
+    "watch": "node src/report.ts --watch",
+    "bench:parity": "node bench/parity.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.347",
+    "zod": "^4.6.7"
+  }
+}

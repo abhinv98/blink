@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blink canvas</title>
+<style>
+  :root { --bg: #0a0c0f; --ink: #e8ebf0; --muted: #8a94a3; --line: #1c2129; --accent: #4f9dff; --note: #f5c451; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; overflow: hidden; }
+  .shell { display: grid; grid-template-columns: minmax(0, 1fr) 320px; height: 100%; }
+  .shell.no-notes { grid-template-columns: minmax(0, 1fr) 0; }
+  main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 36px 44px 24px; min-width: 0; }
+  h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 14px; margin-top: 4px; min-height: 21px; }
+  .stage { position: relative; min-height: 0; display: grid; place-items: center; }
+  .layer { position: absolute; inset: 12px 0; display: grid; place-items: center; transition: opacity 220ms cubic-bezier(.23,1,.32,1), transform 220ms cubic-bezier(.23,1,.32,1); }
+  .layer.out { opacity: 0; transform: scale(0.985); }
+  .layer svg { max-width: 100% !important; max-height: 100%; height: auto; }
+  .empty { color: var(--muted); font-size: 18px; text-align: center; }
+  .empty b { display: block; color: var(--ink); font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+  footer { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+  aside { border-left: 1px solid var(--line); padding: 36px 24px; overflow: auto; }
+  .shell.no-notes aside { display: none; }
+  aside h2 { margin: 0 0 14px; font-size: 13px; font-weight: 600; color: var(--note); }
+  aside ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  aside li { font-size: 14px; color: #c9ced6; padding-left: 14px; position: relative; }
+  aside li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--note); }
+  .err { position: absolute; bottom: 8px; left: 0; color: #ff8a7a; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="shell no-notes" id="shell">
+  <main>
+    <div><h1 id="title">Canvas</h1><div class="sub" id="sub"></div></div>
+    <div class="stage" id="stage">
+      <div class="layer" id="current"><div class="empty"><b>Listening</b>Describe what to draw: an architecture, a flow, a plan. It updates as you talk.</div></div>
+      <div class="err" id="err"></div>
+    </div>
+    <footer><span id="status">Blink canvas</span><span>say “close canvas” to hide</span></footer>
+  </main>
+  <aside><h2>Blink's notes</h2><ul id="notes"></ul></aside>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  const ready = (window.mermaid ? Promise.resolve() : new Promise((r) => window.addEventListener("load", r))).then(() => {
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: "strict", theme: "base",
+      flowchart: { curve: "basis", padding: 14, nodeSpacing: 46, rankSpacing: 56 },
+      themeVariables: {
+        fontFamily: "-apple-system, BlinkMacSystemFont, Inter, sans-serif", fontSize: "16px", darkMode: true,
+        background: "#0a0c0f", primaryColor: "#141a22", primaryTextColor: "#e8ebf0", primaryBorderColor: "#4f9dff",
+        secondaryColor: "#18202a", tertiaryColor: "#10151c", lineColor: "#6b7785", textColor: "#e8ebf0",
+        clusterBkg: "#0f141a", clusterBorder: "#2a3240", edgeLabelBackground: "#0a0c0f", noteBkgColor: "#2a2412", noteTextColor: "#f5e3a8",
+      },
+    });
+  });
+  let n = 0;
+  // Called by Blink: { title, subtitle, mermaid, notes: [], status }. Returns { ok, error }.
+  window.blinkRender = async (d) => {
+    await ready;
+    if (d.title !== undefined) document.getElementById("title").textContent = d.title || "Canvas";
+    if (d.subtitle !== undefined) document.getElementById("sub").textContent = d.subtitle || "";
+    if (d.status) document.getElementById("status").textContent = d.status;
+    if (Array.isArray(d.notes)) {
+      const ul = document.getElementById("notes");
+      ul.replaceChildren(...d.notes.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+      document.getElementById("shell").classList.toggle("no-notes", d.notes.length === 0);
+    }
+    const err = document.getElementById("err");
+    if (!d.mermaid) { err.textContent = ""; return { ok: true }; }
+    if (!window.mermaid) return { ok: false, error: "diagram library could not load (offline?)" };
+    try {
+      const { svg } = await mermaid.render(`g${++n}`, d.mermaid);
+      const stage = document.getElementById("stage");
+      const old = document.getElementById("current");
+      const next = Object.assign(document.createElement("div"), { className: "layer out", innerHTML: svg });
+      // Fill the stage, but never blow a small diagram up past 1.7x its natural size.
+      const el = next.querySelector("svg"), vb = el && el.viewBox && el.viewBox.baseVal;
+      if (vb && vb.width) {
+        const room = stage.getBoundingClientRect();
+        const scale = Math.min(1.7, (room.width - 24) / vb.width, (room.height - 24) / vb.height);
+        el.style.width = `${Math.round(vb.width * scale)}px`; el.style.height = `${Math.round(vb.height * scale)}px`; el.style.maxWidth = "none";
+      }
+      stage.appendChild(next);
+      requestAnimationFrame(() => { next.classList.remove("out"); old.classList.add("out"); });
+      setTimeout(() => old.remove(), 260);
+      old.removeAttribute("id"); next.id = "current";
+      err.textContent = "";
+      return { ok: true };
+    } catch (e) {
+      err.textContent = "";
+      return { ok: false, error: String(e && e.message || e).slice(0, 300) };
+    }
+  };
+</script>
+</body>
+</html>

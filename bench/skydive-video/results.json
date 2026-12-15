@@ -1,0 +1,1089 @@
+[
+ {
+  "id": "twitch-tab",
+  "kind": "switch tab",
+  "command": "Go to the Twitch tab",
+  "last_words": "twitch tab",
+  "near": 223.3,
+  "speech_start": 222.96,
+  "speech_end": 225.08,
+  "spoke_s": 2.12,
+  "first_event": -0.15,
+  "last_event": 2.05,
+  "events": [
+   [
+    -0.15,
+    0.307
+   ],
+   [
+    2.05,
+    0.092
+   ]
+  ],
+  "window_end": 2.9
+ },
+ {
+  "id": "find-chat",
+  "kind": "read + highlight",
+  "command": "Scroll through chat and find some useful messages about T3 code",
+  "last_words": "t3 code",
+  "near": 228.0,
+  "speech_start": 227.34,
+  "speech_end": 230.22,
+  "spoke_s": 2.88,
+  "first_event": -3.11,
+  "last_event": 3.29,
+  "events": [
+   [
+    -3.11,
+    0.092
+   ],
+   [
+    -1.91,
+    0.073
+   ],
+   [
+    -1.45,
+    0.079
+   ],
+   [
+    0.82,
+    0.081
+   ],
+   [
+    1.09,
+    0.075
+   ],
+   [
+    1.35,
+    0.082
+   ],
+   [
+    1.49,
+    0.082
+   ],
+   [
+    1.69,
+    0.078
+   ],
+   [
+    1.95,
+    0.065
+   ],
+   [
+    2.15,
+    0.053
+   ],
+   [
+    2.35,
+    0.09
+   ],
+   [
+    2.69,
+    0.117
+   ],
+   [
+    2.82,
+    0.041
+   ],
+   [
+    3.02,
+    0.13
+   ],
+   [
+    3.29,
+    0.045
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "notion",
+  "kind": "open app + read",
+  "command": "Go to my Notion and look at the videos at the top of the To Film list",
+  "last_words": "film list",
+  "near": 266.0,
+  "error": "phrase not found"
+ },
+ {
+  "id": "drag",
+  "kind": "drag and drop",
+  "command": "Can you drag that to the recorded column?",
+  "last_words": "recorded column",
+  "near": 287.1,
+  "speech_start": 287.14,
+  "speech_end": 289.84,
+  "spoke_s": 2.7,
+  "first_event": -0.53,
+  "last_event": -0.53,
+  "events": [
+   [
+    -0.53,
+    0.042
+   ]
+  ],
+  "window_end": 2.0
+ },
+ {
+  "id": "open-page",
+  "kind": "open item",
+  "command": "Open up things people miss about T3 code",
+  "last_words": "t3 code",
+  "near": 291.6,
+  "speech_start": 291.56,
+  "speech_end": 294.5,
+  "spoke_s": 2.94,
+  "first_event": -1.37,
+  "last_event": 1.23,
+  "events": [
+   [
+    -1.37,
+    0.056
+   ],
+   [
+    -1.31,
+    0.055
+   ],
+   [
+    -1.24,
+    0.104
+   ],
+   [
+    1.23,
+    0.055
+   ]
+  ],
+  "window_end": 2.0
+ },
+ {
+  "id": "scroll",
+  "kind": "scroll",
+  "command": "Scroll down so we can see what I have included in this list",
+  "last_words": "this list",
+  "near": 295.0,
+  "speech_start": 294.5,
+  "speech_end": 297.42,
+  "spoke_s": 2.92,
+  "first_event": -1.69,
+  "last_event": -1.69,
+  "events": [
+   [
+    -1.69,
+    0.055
+   ]
+  ],
+  "window_end": 2.0
+ },
+ {
+  "id": "github-issues",
+  "kind": "navigate + read",
+  "command": "Take a look at the GitHub repo and the issues there",
+  "last_words": "worth including",
+  "near": 299.0,
+  "error": "phrase not found"
+ },
+ {
+  "id": "excalidraw",
+  "kind": "open app + draw",
+  "command": "Can you open Excalidraw and draw me a self-portrait?",
+  "last_words": "self-portrait",
+  "near": 309.4,
+  "speech_start": 309.38,
+  "speech_end": 313.54,
+  "spoke_s": 4.16,
+  "first_event": -4.19,
+  "last_event": 4.61,
+  "events": [
+   [
+    -4.19,
+    0.024
+   ],
+   [
+    -3.99,
+    0.024
+   ],
+   [
+    -3.93,
+    0.023
+   ],
+   [
+    -2.33,
+    0.129
+   ],
+   [
+    -0.19,
+    0.18
+   ],
+   [
+    0.94,
+    0.024
+   ],
+   [
+    4.61,
+    0.028
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "game-site",
+  "kind": "go to URL",
+  "command": "Go to games.tslop.org",
+  "last_words": "tslop",
+  "near": 376.6,
+  "error": "phrase not found"
+ },
+ {
+  "id": "chat-small",
+  "kind": "resize UI",
+  "command": "Now make the chat small",
+  "last_words": "chat small",
+  "near": 486.8,
+  "speech_start": 486.8,
+  "speech_end": 487.96,
+  "spoke_s": 1.16,
+  "first_event": -1.06,
+  "last_event": 2.34,
+  "events": [
+   [
+    -1.06,
+    0.047
+   ],
+   [
+    -0.99,
+    0.028
+   ],
+   [
+    1.01,
+    0.109
+   ],
+   [
+    1.21,
+    0.111
+   ],
+   [
+    1.67,
+    0.128
+   ],
+   [
+    1.74,
+    0.147
+   ],
+   [
+    1.81,
+    0.172
+   ],
+   [
+    2.21,
+    0.077
+   ],
+   [
+    2.34,
+    0.061
+   ]
+  ],
+  "window_end": 3.2
+ },
+ {
+  "id": "mod-icons",
+  "kind": "change setting",
+  "command": "Can you hide the mod icons as well in the chat?",
+  "last_words": "the chat",
+  "near": 491.2,
+  "speech_start": 491.18,
+  "speech_end": 493.4,
+  "spoke_s": 2.22,
+  "first_event": -0.12,
+  "last_event": 7.55,
+  "events": [
+   [
+    -0.12,
+    0.062
+   ],
+   [
+    0.28,
+    0.055
+   ],
+   [
+    0.35,
+    0.043
+   ],
+   [
+    1.61,
+    0.068
+   ],
+   [
+    1.88,
+    0.069
+   ],
+   [
+    2.61,
+    0.064
+   ],
+   [
+    2.81,
+    0.06
+   ],
+   [
+    4.55,
+    0.06
+   ],
+   [
+    5.55,
+    0.062
+   ],
+   [
+    6.55,
+    0.066
+   ],
+   [
+    6.95,
+    0.055
+   ],
+   [
+    7.15,
+    0.052
+   ],
+   [
+    7.55,
+    0.052
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "twitter",
+  "kind": "go to site + find",
+  "command": "Go to Twitter now and find some cool posts about Skydive",
+  "last_words": "about skydive",
+  "near": 745.2,
+  "speech_start": 746.1,
+  "speech_end": 752.26,
+  "spoke_s": 6.16,
+  "first_event": -4.79,
+  "last_event": 4.01,
+  "events": [
+   [
+    -4.79,
+    0.215
+   ],
+   [
+    -1.33,
+    0.061
+   ],
+   [
+    -0.46,
+    0.133
+   ],
+   [
+    0.07,
+    0.071
+   ],
+   [
+    3.21,
+    0.136
+   ],
+   [
+    4.01,
+    0.111
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "twitter-again",
+  "kind": "go back + find",
+  "command": "Go back to Twitter, find more good posts",
+  "last_words": "good posts",
+  "near": 833.2,
+  "speech_start": 833.16,
+  "speech_end": 835.2,
+  "spoke_s": 2.04,
+  "first_event": -2.14,
+  "last_event": 7.33,
+  "events": [
+   [
+    -2.14,
+    0.053
+   ],
+   [
+    -2.07,
+    0.07
+   ],
+   [
+    -1.47,
+    0.044
+   ],
+   [
+    -1.27,
+    0.069
+   ],
+   [
+    -1.07,
+    0.066
+   ],
+   [
+    -0.87,
+    0.03
+   ],
+   [
+    -0.81,
+    0.303
+   ],
+   [
+    0.06,
+    0.098
+   ],
+   [
+    0.13,
+    0.036
+   ],
+   [
+    0.46,
+    0.143
+   ],
+   [
+    0.93,
+    0.2
+   ],
+   [
+    1.19,
+    0.243
+   ],
+   [
+    1.53,
+    0.272
+   ],
+   [
+    1.86,
+    0.255
+   ],
+   [
+    4.13,
+    0.094
+   ],
+   [
+    4.19,
+    0.278
+   ],
+   [
+    4.99,
+    0.227
+   ],
+   [
+    6.73,
+    0.103
+   ],
+   [
+    6.79,
+    0.17
+   ],
+   [
+    6.86,
+    0.22
+   ],
+   [
+    6.93,
+    0.248
+   ],
+   [
+    6.99,
+    0.29
+   ],
+   [
+    7.06,
+    0.298
+   ],
+   [
+    7.13,
+    0.263
+   ],
+   [
+    7.19,
+    0.21
+   ],
+   [
+    7.26,
+    0.162
+   ],
+   [
+    7.33,
+    0.117
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "t3-back",
+  "kind": "switch app",
+  "command": "Go back to T3 code",
+  "last_words": "t3 code",
+  "near": 874.6,
+  "speech_start": 874.64,
+  "speech_end": 876.04,
+  "spoke_s": 1.4,
+  "first_event": -0.1,
+  "last_event": 1.63,
+  "events": [
+   [
+    -0.1,
+    0.341
+   ],
+   [
+    1.63,
+    0.11
+   ]
+  ],
+  "window_end": 2.0
+ },
+ {
+  "id": "t3-settings",
+  "kind": "navigate in app",
+  "command": "Go to settings and find all my projects",
+  "last_words": "my projects",
+  "near": 876.0,
+  "speech_start": 876.04,
+  "speech_end": 878.32,
+  "spoke_s": 2.28,
+  "first_event": -2.38,
+  "last_event": 7.95,
+  "events": [
+   [
+    -2.38,
+    0.341
+   ],
+   [
+    -0.65,
+    0.11
+   ],
+   [
+    -0.25,
+    0.096
+   ],
+   [
+    1.42,
+    0.061
+   ],
+   [
+    1.49,
+    0.022
+   ],
+   [
+    7.89,
+    0.068
+   ],
+   [
+    7.95,
+    0.046
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "other-thread",
+  "kind": "switch view",
+  "command": "Go back to the other thread",
+  "last_words": "other thread",
+  "near": 926.1,
+  "speech_start": 926.14,
+  "speech_end": 927.0,
+  "spoke_s": 0.86,
+  "first_event": 0.84,
+  "last_event": 7.11,
+  "events": [
+   [
+    0.84,
+    0.077
+   ],
+   [
+    0.91,
+    0.081
+   ],
+   [
+    0.97,
+    0.04
+   ],
+   [
+    1.31,
+    0.174
+   ],
+   [
+    1.37,
+    0.028
+   ],
+   [
+    5.44,
+    0.023
+   ],
+   [
+    5.51,
+    0.099
+   ],
+   [
+    7.11,
+    0.059
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "blog-post",
+  "kind": "switch tab",
+  "command": "Can you go back to the blog post about Skydive",
+  "last_words": "about skydive",
+  "near": 943.6,
+  "speech_start": 943.64,
+  "speech_end": 947.6,
+  "spoke_s": 3.96,
+  "first_event": 0.27,
+  "last_event": 1.67,
+  "events": [
+   [
+    0.27,
+    0.226
+   ],
+   [
+    1.61,
+    0.39
+   ],
+   [
+    1.67,
+    0.183
+   ]
+  ],
+  "window_end": 2.0
+ },
+ {
+  "id": "cmd-f",
+  "kind": "find on page",
+  "command": "Command F for terra on the page",
+  "last_words": "the page",
+  "near": 949.4,
+  "speech_start": 949.36,
+  "speech_end": 951.04,
+  "spoke_s": 1.68,
+  "first_event": -1.85,
+  "last_event": 6.35,
+  "events": [
+   [
+    -1.85,
+    0.39
+   ],
+   [
+    -1.78,
+    0.088
+   ],
+   [
+    -1.71,
+    0.141
+   ],
+   [
+    4.75,
+    0.207
+   ],
+   [
+    6.35,
+    0.169
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "captcha-site",
+  "kind": "go to site",
+  "command": "Open up a CAPTCHA test site in my browser",
+  "last_words": "my browser",
+  "near": 1020.8,
+  "speech_start": 1021.19,
+  "speech_end": 1023.32,
+  "spoke_s": 2.13,
+  "first_event": -2.43,
+  "last_event": 7.84,
+  "events": [
+   [
+    -2.43,
+    0.036
+   ],
+   [
+    -2.36,
+    0.044
+   ],
+   [
+    -2.3,
+    0.036
+   ],
+   [
+    0.04,
+    0.074
+   ],
+   [
+    0.64,
+    0.26
+   ],
+   [
+    0.7,
+    0.207
+   ],
+   [
+    1.5,
+    0.037
+   ],
+   [
+    1.57,
+    0.048
+   ],
+   [
+    1.64,
+    0.053
+   ],
+   [
+    1.7,
+    0.055
+   ],
+   [
+    1.77,
+    0.055
+   ],
+   [
+    1.84,
+    0.056
+   ],
+   [
+    1.9,
+    0.054
+   ],
+   [
+    1.97,
+    0.696
+   ],
+   [
+    4.37,
+    0.022
+   ],
+   [
+    4.44,
+    0.029
+   ],
+   [
+    4.5,
+    0.033
+   ],
+   [
+    4.57,
+    0.033
+   ],
+   [
+    4.64,
+    0.026
+   ],
+   [
+    6.17,
+    0.754
+   ],
+   [
+    7.84,
+    0.158
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "mute-zoom",
+  "kind": "shortcut",
+  "command": "Can you also mute the tab and zoom out a little?",
+  "last_words": "a little",
+  "near": 1068.1,
+  "speech_start": 1068.16,
+  "speech_end": 1069.8,
+  "spoke_s": 1.64,
+  "first_event": -2.07,
+  "last_event": 7.93,
+  "events": [
+   [
+    -2.07,
+    0.269
+   ],
+   [
+    -1.81,
+    0.281
+   ],
+   [
+    0.73,
+    0.042
+   ],
+   [
+    2.19,
+    0.097
+   ],
+   [
+    2.39,
+    0.221
+   ],
+   [
+    7.26,
+    0.043
+   ],
+   [
+    7.33,
+    0.044
+   ],
+   [
+    7.39,
+    0.033
+   ],
+   [
+    7.46,
+    0.025
+   ],
+   [
+    7.79,
+    0.047
+   ],
+   [
+    7.86,
+    0.044
+   ],
+   [
+    7.93,
+    0.042
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "twitch-back",
+  "kind": "switch tab",
+  "command": "Go back to my Twitch",
+  "last_words": "my twitch",
+  "near": 1172.6,
+  "speech_start": 1172.56,
+  "speech_end": 1173.4,
+  "spoke_s": 0.84,
+  "first_event": -0.94,
+  "last_event": 7.99,
+  "events": [
+   [
+    -0.94,
+    0.121
+   ],
+   [
+    1.06,
+    0.412
+   ],
+   [
+    1.73,
+    0.169
+   ],
+   [
+    2.13,
+    0.142
+   ],
+   [
+    4.39,
+    0.144
+   ],
+   [
+    5.39,
+    0.135
+   ],
+   [
+    5.59,
+    0.083
+   ],
+   [
+    6.39,
+    0.147
+   ],
+   [
+    6.59,
+    0.133
+   ],
+   [
+    6.99,
+    0.118
+   ],
+   [
+    7.99,
+    0.094
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "twitch-dash",
+  "kind": "navigate + form",
+  "command": "Go to my Twitch dashboard and figure that out for me",
+  "last_words": "for me",
+  "near": 1326.6,
+  "speech_start": 1326.72,
+  "speech_end": 1328.72,
+  "spoke_s": 2.0,
+  "first_event": -1.83,
+  "last_event": 4.77,
+  "events": [
+   [
+    -1.83,
+    0.863
+   ],
+   [
+    -0.17,
+    0.105
+   ],
+   [
+    3.37,
+    0.081
+   ],
+   [
+    4.77,
+    0.282
+   ]
+  ],
+  "window_end": 5.2
+ },
+ {
+  "id": "stream-manager",
+  "kind": "navigate",
+  "command": "Go back to the stream manager dash",
+  "last_words": "manager dash",
+  "near": 1333.9,
+  "speech_start": 1333.92,
+  "speech_end": 1336.4,
+  "spoke_s": 2.48,
+  "first_event": -2.91,
+  "last_event": 3.02,
+  "events": [
+   [
+    -2.91,
+    0.282
+   ],
+   [
+    -0.11,
+    0.198
+   ],
+   [
+    0.42,
+    0.086
+   ],
+   [
+    0.82,
+    0.065
+   ],
+   [
+    1.42,
+    0.063
+   ],
+   [
+    1.62,
+    0.064
+   ],
+   [
+    3.02,
+    0.168
+   ]
+  ],
+  "window_end": 8.0
+ },
+ {
+  "id": "minecraft",
+  "kind": "go to URL",
+  "command": "Go to classic.minecraft.net and build me a nice house",
+  "last_words": "nice house",
+  "near": 1382.3,
+  "speech_start": 1382.28,
+  "speech_end": 1385.76,
+  "spoke_s": 3.48,
+  "first_event": -0.98,
+  "last_event": 6.35,
+  "events": [
+   [
+    -0.98,
+    0.071
+   ],
+   [
+    -0.11,
+    0.749
+   ],
+   [
+    0.49,
+    0.355
+   ],
+   [
+    0.75,
+    0.035
+   ],
+   [
+    0.82,
+    0.061
+   ],
+   [
+    0.89,
+    0.041
+   ],
+   [
+    3.69,
+    0.042
+   ],
+   [
+    3.75,
+    0.057
+   ],
+   [
+    3.82,
+    0.078
+   ],
+   [
+    3.89,
+    0.087
+   ],
+   [
+    3.95,
+    0.095
+   ],
+   [
+    4.02,
+    0.088
+   ],
+   [
+    4.09,
+    0.085
+   ],
+   [
+    4.15,
+    0.081
+   ],
+   [
+    4.22,
+    0.088
+   ],
+   [
+    4.29,
+    0.097
+   ],
+   [
+    4.35,
+    0.098
+   ],
+   [
+    4.42,
+    0.098
+   ],
+   [
+    4.49,
+    0.08
+   ],
+   [
+    4.55,
+    0.034
+   ],
+   [
+    6.29,
+    0.343
+   ],
+   [
+    6.35,
+    0.106
+   ]
+  ],
+  "window_end": 8.0
+ }
+]

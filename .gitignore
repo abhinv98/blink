@@ -1,0 +1,9 @@
+node_modules/
+bin/
+.env
+.DS_Store
+*.log
+logs/
+.impeccable/
+.claude/
+bench/*.jsonl

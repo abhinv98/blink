@@ -1,0 +1,135 @@
+[
+ {
+  "id": "twitch-tab",
+  "skydive": "Go to the Twitch tab",
+  "blink": "go to the wikipedia tab",
+  "path": "fast",
+  "doneMs": 248,
+  "firstActionMs": 248,
+  "verdict": "pass",
+  "result": "Switch to wikipedia tab"
+ },
+ {
+  "id": "find-chat",
+  "skydive": "Scroll through chat and find useful messages about T3 code (highlighted them)",
+  "blink": "find the parts of this page about the 1967 Disney film and highlight them",
+  "path": "claude",
+  "model": "claude-haiku-5-5",
+  "doneMs": 5396,
+  "verdict": "ran ok",
+  "result": "Highlighted the Disney 1967 film link and its Reitherman credits.",
+  "costUsd": 0.0018651400000000002
+ },
+ {
+  "id": "open-page",
+  "skydive": "Open up things people miss about T3 code",
+  "blink": "open the Rudyard Kipling link on this page",
+  "path": "fast",
+  "doneMs": 240,
+  "firstActionMs": 239,
+  "verdict": "pass",
+  "result": "Press “rudyard kipling” link"
+ },
+ {
+  "id": "scroll",
+  "skydive": "Scroll down so we can see what's in this list",
+  "blink": "scroll down",
+  "path": "fast",
+  "doneMs": 24,
+  "firstActionMs": 24,
+  "verdict": "ran ok",
+  "result": "scroll down"
+ },
+ {
+  "id": "github-issues",
+  "skydive": "Take a look at the GitHub repo and the issues there",
+  "blink": "go to the github tab and tell me what the newest issue is about",
+  "path": "claude",
+  "model": "claude-haiku-5-5",
+  "doneMs": 3455,
+  "verdict": "pass",
+  "result": "The newest issue, #117585, is a bug: the Remote Control folder picker refuses every listing with ServedSettingsNotHeldError when the account has no server-managed settings.",
+  "costUsd": 0.00224174
+ },
+ {
+  "id": "excalidraw",
+  "skydive": "Open Excalidraw and draw me a self-portrait",
+  "blink": "open a canvas and draw how a web request travels from a browser to a database",
+  "path": "claude",
+  "model": "claude-sonnet-5-5",
+  "doneMs": 4761,
+  "verdict": "ran ok",
+  "result": "Canvas is open with the browser-to-database request flow.",
+  "costUsd": 0.086892
+ },
+ {
+  "id": "game-site",
+  "skydive": "Go to games.tslop.org",
+  "blink": "in chrome go to example.com",
+  "path": "fast",
+  "doneMs": 174,
+  "firstActionMs": 174,
+  "verdict": "pass",
+  "result": "Open example.com in chrome"
+ },
+ {
+  "id": "twitter",
+  "skydive": "Go to Twitter and find some cool posts about Skydive",
+  "blink": "search the web for posts about OpenAI Skydive",
+  "path": "fast",
+  "doneMs": 41,
+  "firstActionMs": 41,
+  "verdict": "pass",
+  "result": "Search Google: posts about openai skydive"
+ },
+ {
+  "id": "t3-back",
+  "skydive": "Go back to T3 code (switch app)",
+  "blink": "switch to chrome",
+  "path": "fast",
+  "doneMs": 12,
+  "firstActionMs": 12,
+  "verdict": "pass",
+  "result": "Open chrome"
+ },
+ {
+  "id": "blog-post",
+  "skydive": "Go back to the blog post about Skydive",
+  "blink": "go back to the wikipedia tab",
+  "path": "fast",
+  "doneMs": 72,
+  "firstActionMs": 72,
+  "verdict": "pass",
+  "result": "Switch to wikipedia tab"
+ },
+ {
+  "id": "cmd-f",
+  "skydive": "Command F for terra on the page",
+  "blink": "command f for jungle on the page",
+  "path": "fast",
+  "doneMs": 957,
+  "firstActionMs": 957,
+  "verdict": "ran ok",
+  "result": "Find “jungle” on the page"
+ },
+ {
+  "id": "mute-zoom",
+  "skydive": "Mute the tab and zoom out a little",
+  "blink": "zoom out",
+  "path": "fast",
+  "doneMs": 9,
+  "firstActionMs": 8,
+  "verdict": "ran ok",
+  "result": "zoom out"
+ },
+ {
+  "id": "drag",
+  "skydive": "Drag that to the recorded column",
+  "gap": "Blink has no drag-and-drop yet"
+ },
+ {
+  "id": "game",
+  "skydive": "Win the SlopQuap race / CAPTCHAs / ARC-AGI / Minecraft",
+  "gap": "needs vision (games, canvases, CAPTCHAs); Blink acts on app structure, not pixels"
+ }
+]

@@ -1,0 +1,367 @@
+// Blink: speak, and the Mac does it.
+//   node src/main.ts            voice + typed commands
+//   node src/main.ts --text     typed commands only (no microphone)
+//   node src/main.ts --no-agent fast path only (no Claude)
+// Every request is written to logs/audit.jsonl with a full timing breakdown; `npm run report` summarises it.
+import { pttKeyName } from "./config.ts"; // first: loads settings before other modules read them
+import { existsSync, mkdirSync, appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { Native, type Reply } from "./native.ts";
+import { fastPlan, normalize } from "./fastpath.ts";
+import { Agent, type Trace, needsSmart, CANVAS_HTML } from "./agent.ts";
+import { Focus } from "./focus.ts";
+
+const args = new Set(process.argv.slice(2));
+const VOICE = !args.has("--text");
+const USE_AGENT = !args.has("--no-agent");
+const SILENCE_MS = Number(process.env.BLINK_SILENCE_MS ?? 550);
+const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
+// ptt: hold the push-to-talk key (Right Option by default) while you talk (exact, never hears what isn't for it). wake: always listening, acts only on "Blink, …".
+// always: acts on everything it hears.
+const MODE = (process.env.BLINK_MODE ?? "ptt") as "ptt" | "wake" | "always";
+const SPEECH_SILENCE_MS = MODE === "ptt" ? SILENCE_MS : Math.max(SILENCE_MS, 900);
+const SESSION = randomUUID().slice(0, 8);
+const LOG = process.env.BLINK_LOG ?? "logs/audit.jsonl";
+mkdirSync("logs", { recursive: true });
+
+const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
+
+const native = new Native();
+const ready = await native.ready;
+if (!ready.accessibility) {
+  console.log("Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow your terminal app, then restart.");
+}
+void native.call("prime"); // browsers and Electron apps build their accessibility trees only when asked
+void native.call("canvas", { action: "preload", html: CANVAS_HTML }); // so "open a canvas" appears instantly
+
+const focus = new Focus(native);
+let pendingConfirm: ((answer: string) => void) | null = null; // a confirm question from Claude waiting for your answer
+let agent: Agent | null = null;
+if (USE_AGENT) {
+  agent = new Agent(native, focus);
+  agent.onText = (t) => native.hud(t, "done");
+  agent.onActionsDone = () => native.hud("Done", "done");
+  agent.askUser = (question) => new Promise((resolve) => {
+    native.hud(`${question}  (say yes or no)`, "agent");
+    console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
+    const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
+    pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
+  });
+  agent.start();
+  const warmMs = await agent.warm();
+  console.log(dim(`Claude session warm in ${sec(warmMs)}`));
+}
+
+// ---------- app-aware snapshot, taken while you are still talking ----------
+let appNames: string[] = [];
+async function refreshApps() { const r = await native.call("apps"); if (r.ok) appNames = (r.apps as { name: string }[]).map((a) => a.name.replace(/‎/g, "")); }
+await refreshApps();
+setInterval(refreshApps, 5000).unref();
+
+function namedApp(text: string): string | undefined {
+  const t = ` ${normalize(text)} `;
+  // "chrome" should find "Google Chrome"; longest match wins
+  return appNames
+    .filter((n) => n.length > 2)
+    .map((n) => ({ n, key: n.toLowerCase().replace(/^google /, "") }))
+    .filter(({ key }) => t.includes(` ${key} `) || t.includes(` ${key}'`))
+    .sort((a, b) => b.key.length - a.key.length)[0]?.n;
+}
+
+// While you talk to Blink its terminal is often in front, so "this page" means the app you were using before it.
+const currentApp = (front: string) => focus.current(front);
+
+const BROWSERS = /chrome|safari|opera|brave|edge|arc|firefox|comet|vivaldi/i;
+// The browser a command means: one it names, else the one you were using.
+function currentBrowser(text: string, front: string): string | undefined {
+  const named = namedApp(text);
+  if (named && BROWSERS.test(named)) return named;
+  const cur = currentApp(front);
+  return cur && BROWSERS.test(cur) ? cur : appNames.find((n) => BROWSERS.test(n));
+}
+const QUESTION = /\b(find|what|what's|whats|which|who|when|where|how (many|much|long|old|big)|tell me|read|summari[sz]e|look for|is there|are there|does it|price|cost|show me)\b/i;
+
+let prefetch: { at: number; app?: string; snap: Promise<Reply> } | null = null;
+async function startPrefetch(app?: string) {
+  if (!app) {
+    const f = String((await native.call("frontmost")).name ?? "");
+    app = currentApp(f);
+    if (!app) { prefetch = null; return; }
+  }
+  prefetch = { at: Date.now(), app, snap: native.call("snapshot", { app, max: 160 }, 700) };
+}
+async function takeSnapshot(text: string): Promise<{ snap?: Reply; waitedMs: number; note: string }> {
+  const t = Date.now();
+  const named = namedApp(text);
+  if (named && prefetch?.app !== named) await startPrefetch(named);
+  else if (!prefetch || Date.now() - prefetch.at > 8000) await startPrefetch();
+  if (!prefetch) return { waitedMs: Date.now() - t, note: "skipped (terminal in front)" };
+  const p = prefetch.snap;
+  prefetch = null;
+  const snap = await Promise.race([p, new Promise<undefined>((r) => setTimeout(r, 300))]);
+  const note = snap?.ok ? `${snap.app} ${snap.ms}ms` : snap ? `failed: ${snap.error}` : "not back within 300ms";
+  return { snap: snap?.ok ? snap : undefined, waitedMs: Date.now() - t, note };
+}
+
+// ---------- what Claude should know about the moment ----------
+async function situation(text: string, front: string): Promise<string> {
+  const cur = currentApp(front);
+  const browser = currentBrowser(text, front);
+  const tabs = browser ? await native.call("tabs", { app: browser }, 400) : undefined;
+  const lines = [
+    `Front app: ${front || "unknown"}${cur && cur !== front ? ` (Blink's own terminal; the user means ${cur})` : ""}`,
+    `Running apps: ${appNames.join(", ")}`,
+  ];
+  if (browser && tabs?.ok) {
+    const list = (tabs.tabs as string[]).slice(0, 30).map((t, i) => `${i + 1}. ${t.slice(0, 70)}`);
+    lines.push(`Browser in use: ${browser}. Open tabs (front window):\n${list.join("\n")}`);
+  } else if (browser) lines.push(`Browser in use: ${browser}`);
+  lines.push(`Time: ${new Date().toLocaleString()}`);
+  return lines.join("\n");
+}
+
+const CANVAS_SHOW = /^(?:(?:open|show|start|give me|i want|i need|bring up)(?: me)?(?: a| the| my)? (?:canvas|whiteboard|blank canvas)|hide (?:the|my) screen)$/;
+const CANVAS_HIDE = /^(?:close|hide|exit|dismiss|clear away)(?: the)? (?:canvas|whiteboard)$/;
+
+// ---------- audit log ----------
+type Heard = { text: string; input: "voice" | "typed"; speechStart?: number; lastPartial?: number; final: number; merged?: string };
+type Audit = {
+  session: string; ts: string; input: Heard["input"]; text: string; path: "fast" | "claude" | "none" | "ignored"; ok: boolean; result?: string; error?: string;
+  fastTried?: { label: string; error?: string }; merged?: string; superseded?: boolean;
+  frontApp?: string; namedApp?: string; model?: string; smart?: boolean; costUsd?: number; waitedForYouMs?: number; preRead?: { app: string; chars: number; ms: number; ok: boolean };
+  speech?: { spokeMs: number; endpointMs: number };
+  t: { routeMs: number; snapshotWaitMs?: number; snapshot?: string; ttftMs?: number; firstActionMs?: number; actionsDoneMs: number; replyMs?: number; afterStoppedMs: number };
+  modelCalls?: number; steps: { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed?: boolean }[];
+  looks?: Trace["looks"]; calls?: Trace["calls"];
+};
+function writeAudit(a: Audit) { appendFileSync(LOG, JSON.stringify(a) + "\n"); }
+
+// ---------- one request ----------
+let inflight = 0;
+async function handle(h: Heard) {
+  inflight++;
+  try { await run(h); } catch (err) { console.error("request failed:", err); } finally { inflight--; }
+}
+
+async function run(h: Heard) {
+  const t0 = Date.now(), p0 = performance.now();
+  const stopped = h.lastPartial ?? t0;
+  const front = String((await native.call("frontmost")).name ?? "");
+  const base = {
+    session: SESSION, ts: new Date(t0).toISOString(), input: h.input, text: h.text, frontApp: front,
+    speech: h.lastPartial ? { spokeMs: Math.round(h.lastPartial - (h.speechStart ?? h.lastPartial)), endpointMs: Math.round(h.final - h.lastPartial) } : undefined,
+  };
+  const spoke = base.speech ? `spoke ${sec(base.speech.spokeMs)}, endpoint ${base.speech.endpointMs}ms + ` : "";
+
+  let fastTried: Audit["fastTried"];
+  const nt = normalize(h.text);
+  if (CANVAS_SHOW.test(nt) || CANVAS_HIDE.test(nt)) {
+    const show = CANVAS_SHOW.test(nt);
+    const r = process.env.BLINK_DRY === "1" ? { id: 0, ok: true, ms: 0 } : await native.call("canvas", show ? { action: "show", html: CANVAS_HTML } : { action: "hide" });
+    if (agent) agent.canvasOpen = show;
+    native.hud(show ? "Canvas open. Describe what to draw" : "Canvas closed", "done");
+    writeAudit({ ...base, path: "fast", ok: r.ok, result: show ? "canvas show" : "canvas hide", error: r.error, steps: [{ action: "canvas", target: show ? "show" : "hide", at: 0, ms: r.ms, ok: r.ok }],
+      t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+    console.log(`⚡ canvas ${show ? "open" : "closed"}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+    return;
+  }
+  const plan = agent?.canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
+  if (plan) {
+    const browser = currentBrowser(h.text, front);
+    for (const s of plan.steps) {
+      if (s.cmd === "switch_tab" || s.cmd === "find_text") s.args = { ...s.args, app: browser };
+      if (s.cmd === "press_text") s.args = { ...s.args, app: currentApp(front) };
+      // a site or search opens in the browser you're using, not just the system default
+      if (s.cmd === "open_url" && !s.args?.app && browser) s.args = { ...s.args, app: browser };
+    }
+    if (plan.preferTab && browser) {
+      const at = performance.now();
+      const r = await native.call("switch_tab", { app: browser, query: plan.preferTab });
+      if (r.ok) {
+        const label = `Switched to the ${plan.preferTab} tab`;
+        native.hud(label, "done");
+        writeAudit({ ...base, path: "fast", ok: true, result: label, steps: [{ action: "switch_tab", target: String(r.tab ?? ""), at: Math.round(at - p0), ms: r.ms, ok: true }],
+          t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+        console.log(`⚡ ${label}  ${dim(`${spoke}act ${Math.round(performance.now() - p0)}ms`)}`);
+        return;
+      }
+    }
+    const routeMs = Math.round(performance.now() - p0);
+    native.hud(plan.label, "fast");
+    const steps: Audit["steps"] = [];
+    let error: string | undefined;
+    for (const s of plan.steps) {
+      const at = performance.now();
+      if (s.cmd === "key" || s.cmd === "type") {
+        const f = await focus.ensure();
+        if (!f.ok) { steps.push({ action: "focus", target: "", at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: false, error: f.error }); error = f.error; break; }
+        if (f.switchedTo) steps.push({ action: "focus", target: f.switchedTo, at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: true });
+      }
+      const r = process.env.BLINK_DRY === "1" ? { id: 0, ok: true, ms: 0 } : await native.call(s.cmd, s.args ?? {});
+      if (process.env.BLINK_DRY === "1") console.log(`   [dry] ${s.cmd} ${JSON.stringify(s.args ?? {})}`);
+      steps.push({ action: s.cmd, target: String(Object.values(s.args ?? {})[0] ?? ""), at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
+      if (!r.ok) { error = r.error; break; }
+    }
+    const doneMs = Math.round(performance.now() - p0);
+    const after = Date.now() - stopped;
+    if (!error || !agent) {
+      native.hud(error ? `${plan.label}: ${error}` : plan.label, error ? "error" : "done");
+      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
+      console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped`)}`);
+      return;
+    }
+    // The fast path never fails you: anything it can't do goes to Claude with the same words.
+    console.log(dim(`   fast path couldn't (${error}); asking Claude`));
+    fastTried = { label: plan.label, error };
+  }
+
+  if (!agent) {
+    native.hud(`No fast match: ${h.text}`, "error");
+    writeAudit({ ...base, path: "none", ok: false, error: "no fast match and Claude is off", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
+    return;
+  }
+  native.hud(h.text, "agent");
+  const me = { text: h.text, final: h.final, superseded: false };
+  lastClaude = me;
+  // Questions about a page: read it now, in parallel with the snapshot, so Claude can answer in one call.
+  const target = namedApp(h.text) ?? currentApp(front);
+  const pageP = target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
+    ? native.call("text", { app: target, max: 6000, settle: true }, 3500) : undefined;
+  const [look, page, situ] = await Promise.all([takeSnapshot(h.text), pageP, situation(h.text, front)]);
+  const smart = needsSmart(h.text) || agent.canvasOpen;
+  const sentPerf = performance.now();
+  const s = await agent.send(h.text, { snapshot: look.snap, page, currentApp: target, situation: situ }, smart);
+  const end = performance.now();
+  const actionsDone = s.actionsDoneAt ?? end;
+  const afterStopped = Math.round(Date.now() - (end - actionsDone) - stopped - s.waitedForUserMs);
+  const fromStart = (t?: number) => (t === undefined ? undefined : Math.round(t - p0));
+  const shift = Math.round(sentPerf - p0); // trace times are relative to sending to Claude; the log is relative to the request
+  writeAudit({
+    ...base, path: "claude", ok: s.ok && !me.superseded, result: s.result, error: me.superseded ? "superseded: merged into the next utterance" : s.ok ? undefined : s.result,
+    superseded: me.superseded || undefined, merged: h.merged, fastTried, namedApp: namedApp(h.text), model: agent.model, smart, costUsd: s.costUsd,
+    preRead: page ? { app: String(page.app ?? ""), chars: Number(page.chars ?? 0), ms: page.ms, ok: page.ok } : undefined,
+    t: { routeMs: Math.round(sentPerf - p0 - look.waitedMs), snapshotWaitMs: look.waitedMs, snapshot: look.note, ttftMs: s.ttftMs,
+      firstActionMs: fromStart(s.firstActionAt), actionsDoneMs: fromStart(actionsDone)!, replyMs: fromStart(end), afterStoppedMs: afterStopped },
+    modelCalls: s.modelCalls, waitedForYouMs: s.waitedForUserMs ? Math.round(s.waitedForUserMs) : undefined,
+    steps: s.trace.steps.map((x) => ({ ...x, at: x.at + shift })),
+    looks: s.trace.looks.map((x) => ({ ...x, at: x.at + shift })),
+    calls: s.trace.calls.map((c) => ({ at: c.at + shift, ttft: c.ttft, end: c.end === undefined ? undefined : c.end + shift })),
+  });
+  if (me.superseded) { console.log(dim(`   ↳ "${h.text}" merged into the next utterance`)); return; }
+  const failed = s.trace.steps.filter((x) => !x.ok);
+  console.log(`${s.ok && !failed.length ? "◆" : "✕"} ${h.text}  →  ${s.result ?? ""}  ${dim(`[${agent.model.replace("claude-", "")}]`)}`);
+  console.log(dim(`   ${spoke}snapshot ${look.note}${page ? ` · page read ${page.ms}ms (${page.chars} chars)` : ""} · ttft ${s.ttftMs ?? "?"}ms · ${s.modelCalls} model calls, ${s.steps} steps` +
+    ` · first action ${fromStart(s.firstActionAt) ?? "–"}ms · done ${fromStart(actionsDone)}ms = ${sec(afterStopped)} after you stopped` +
+    `${s.costUsd !== undefined ? ` · $${s.costUsd.toFixed(4)}` : ""}`));
+  for (const f of failed) console.log(dim(`   step failed: ${f.action} ${f.target}: ${f.error}`));
+  if (!s.ok) native.hud(`Failed: ${s.result}`, "error");
+}
+
+// ---------- voice ----------
+let speechStart: number | undefined;
+let lastPartial: number | undefined;
+native.on("speech_start", (e) => { speechStart = e.t as number; void startPrefetch(); });
+const STOP = /^(stop|cancel|wait|no stop|stop it|stop stop|hold on|never ?mind|abort|no no|stop that|no stop doing that)$/;
+async function stopAll(h: Heard) {
+  const at = Date.now();
+  if (pendingConfirm) pendingConfirm("no, stop");
+  if (agent?.busy) { if (lastClaude) lastClaude.superseded = true; await agent.q.interrupt().catch(() => {}); }
+  native.hud("Stopped", "done");
+  console.log(`■ stopped  ${dim(`${Date.now() - at}ms`)}`);
+  writeAudit({ session: SESSION, ts: new Date().toISOString(), input: h.input, text: h.text, path: "fast", ok: true, result: "stop",
+    steps: [{ action: "interrupt", target: "", at: 0, ms: Date.now() - at, ok: true }], t: { routeMs: 0, actionsDoneMs: Date.now() - at, afterStoppedMs: Date.now() - (h.lastPartial ?? at) } });
+}
+let fragment: Heard | null = null;
+let lastClaude: { text: string; final: number; superseded: boolean } | null = null;
+const GREETING = /^(hello|hi|hey|thanks|thank you|ok|okay|yes|no|yeah|hmm|um|uh|listen)( listen)*$/;
+// "pause listening" makes Blink ignore speech (talking to someone, or dictating elsewhere) until "resume listening".
+let paused = false;
+const PAUSE = /^(pause|stop) listening$|^blink (pause|sleep)$|^go to sleep$/;
+const RESUME = /^(resume|start) listening$|^blink (resume|wake up)$|^wake up$/;
+native.on("partial", (e) => { lastPartial = e.t as number; if (!paused) native.hud(e.text as string, "listening"); });
+native.on("final", (e) => {
+  const h: Heard = { text: e.text as string, input: "voice", speechStart, lastPartial, final: e.t as number };
+  speechStart = lastPartial = undefined;
+  const n = normalize(h.text);
+  if (!paused && PAUSE.test(n)) { paused = true; native.hud("Paused. Say “resume listening”", "done"); console.log(dim("⏸ paused (say \"resume listening\")")); return; }
+  if (paused) {
+    if (RESUME.test(n)) { paused = false; native.hud("Listening", "done"); console.log(dim("▶ listening again")); }
+    return;
+  }
+  // An answer to Claude's confirm question is not a new command.
+  if (pendingConfirm) { pendingConfirm(h.text); return; }
+  // "stop" acts instantly: it interrupts whatever Claude is doing, no model call.
+  if (STOP.test(n)) { void stopAll(h); return; }
+  if (MODE === "wake") {
+    // Only "Blink, …" is for Blink; everything else is you talking to someone (or to another app).
+    const m = h.text.match(/^\s*(?:hey |ok |okay )?(?:blink|blinky|blank|link)[,.!]?\s*(.*)$/i);
+    if (!m) return;
+    h.text = m[1];
+    if (!h.text.trim()) { native.hud("Yes?", "listening"); return; }
+  }
+  if (MODE === "ptt") { void handle(h); return; } // a held key means a whole thought: no fragment guessing needed
+  // A fragment said a moment ago ("open", pause, "wikipedia") is the start of this sentence.
+  if (fragment && h.final - fragment.final < 3000) { h.text = `${fragment.text} ${h.text}`; h.merged = fragment.text; h.speechStart = fragment.speechStart ?? h.speechStart; }
+  fragment = null;
+  const words = normalize(h.text).split(" ").filter(Boolean);
+  if (GREETING.test(normalize(h.text))) { native.hud(`Ignored “${h.text}”`, "done"); writeAudit({ session: SESSION, ts: new Date().toISOString(), input: "voice", text: h.text, path: "ignored", ok: true, result: "greeting", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: 0 } }); return; }
+  if (words.length <= 1 && !fastPlan(h.text)) { fragment = h; native.hud(`${h.text}…`, "listening"); return; }
+  // Said again before anything happened: it continues the command in flight, so merge instead of starting over.
+  if (lastClaude && agent?.busy && !agent.stats.firstActionAt && h.final - lastClaude.final < 2500) {
+    lastClaude.superseded = true;
+    h.merged = lastClaude.text;
+    h.text = `${lastClaude.text} ${h.text}`;
+  }
+  void handle(h);
+});
+native.on("hold", (e) => { if (!paused) native.hud(`… ${e.word}`, "listening"); });
+native.on("listening", (e) => console.log(dim(`listening (${e.locale}, ${e.onDevice ? "on-device" : "server"} recognition, ${MODE === "ptt" ? "push-to-talk" : `${MODE} mode, ${SPEECH_SILENCE_MS}ms endpoint`})`)));
+native.on("ptt_down", () => { void startPrefetch(); native.hud(pendingConfirm ? "Answer: yes or no…" : `Listening… release ${pttKeyName()} to send`, "listening"); });
+// Tells you why nothing was heard: no audio at all, a silent microphone, or speech it couldn't make out.
+let lastPtt: { buffers: number; peak: number; mic: string; engineRunning: boolean } | null = null;
+native.on("ptt_up", (e) => { lastPtt = e as never; });
+native.on("ptt_empty", () => {
+  const p = lastPtt;
+  const why = !p ? "Didn't hear anything"
+    : !p.engineRunning || p.buffers === 0 ? `No audio from the microphone (${p.mic}). Check it isn't in use or muted.`
+    : p.peak < 0.01 ? `Microphone “${p.mic}” is silent (level ${p.peak.toFixed(3)}). Check System Settings → Sound → Input.`
+    : `Heard sound (level ${p.peak.toFixed(2)}) but no words. Speak a little longer?`;
+  native.hud(why, "error");
+  console.log(dim(`   nothing recognised: ${why}`));
+});
+native.on("audio_restart", (e) => console.log(dim(`   microphone reconnected (${e.reason})`)));
+native.on("audio_error", (e) => console.log(`microphone problem: ${e.error}`));
+native.on("no_mic", () => { console.log("No microphone connected (is your headset on?). Blink will start listening as soon as one connects; typing works meanwhile."); native.hud("No microphone. Connect your headset", "error"); });
+native.on("mic_connected", (e) => { console.log(dim(`microphone connected: ${e.mic}. Listening.`)); native.hud(`Listening on ${e.mic}`, "done"); });
+native.on("mic_lost", (e) => { console.log(`microphone disconnected: ${e.mic}. Waiting for it to come back…`); native.hud(`${e.mic} disconnected`, "error"); });
+native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.exit(1); });
+
+if (VOICE) {
+  console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
+  const r = await native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE }, 120000);
+  if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
+}
+console.log(`Blink ready${agent ? ` · Claude ${agent.model}` : " · fast path only"} · logging to ${LOG} (session ${SESSION}). ${VOICE ? "Speak, or type" : "Type"} a command; Ctrl+C quits.`);
+if (VOICE) console.log(MODE === "ptt"
+  ? `Hold ${pttKeyName()} while you talk; release to send. (Change this with npm run setup.)`
+  : MODE === "wake" ? "Start commands with \"Blink, …\". Everything else is ignored."
+  : dim("Say \"pause listening\" before talking to anyone else; \"resume listening\" to continue."));
+
+// Typed commands take the same path.
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const text = line.trim();
+  if (!text) return;
+  if (PAUSE.test(normalize(text))) { paused = true; console.log(dim("⏸ voice paused (type \"resume listening\")")); return; }
+  if (RESUME.test(normalize(text))) { paused = false; console.log(dim("▶ voice listening again")); return; }
+  if (pendingConfirm) { pendingConfirm(text); return; }
+  if (STOP.test(normalize(text))) { void stopAll({ text, input: "typed", final: Date.now() }); return; }
+  void handle({ text, input: "typed", final: Date.now() });
+});
+rl.on("close", () => {
+  if (VOICE) return;
+  const quit = setInterval(() => { if (inflight === 0) { clearInterval(quit); native.close(); process.exit(0); } }, 100);
+});
+process.on("SIGINT", () => { native.close(); process.exit(0); });

@@ -1,0 +1,1055 @@
+// blinkd — the native half of Blink.
+// One process: on-device speech-to-text, a click-through overlay (live transcript + ghost cursors),
+// and Mac control through Accessibility and per-app keyboard events, so actions don't need the real cursor.
+// Protocol: JSON lines. stdin = commands {"id","cmd",...}; stdout = replies {"id","ok",...} and events {"event",...}.
+import Cocoa
+import ApplicationServices
+import Speech
+import AVFoundation
+import WebKit
+
+// MARK: - IO
+
+let outLock = NSLock()
+func emit(_ obj: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    outLock.lock(); defer { outLock.unlock() }
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write(Data([0x0A]))
+}
+func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
+func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
+
+// MARK: - Overlay (HUD pill + ghost cursors)
+
+final class Overlay {
+    var window: NSWindow!
+    let hud = NSTextField(labelWithString: "")
+    let pill = NSView()
+    var ghosts: [String: CALayer] = [:]
+    var hideHud: DispatchWorkItem?
+    let screenFrame: NSRect
+
+    init() {
+        screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        window = NSWindow(contentRect: screenFrame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.level = .screenSaver
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        let root = NSView(frame: screenFrame)
+        root.wantsLayer = true
+        window.contentView = root
+
+        pill.wantsLayer = true
+        pill.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.88).cgColor
+        pill.layer?.cornerRadius = 18
+        pill.alphaValue = 0
+        hud.font = .systemFont(ofSize: 15, weight: .medium)
+        hud.textColor = .white
+        hud.lineBreakMode = .byTruncatingHead
+        pill.addSubview(hud)
+        root.addSubview(pill)
+        window.orderFrontRegardless()
+    }
+
+    func setHud(_ text: String, state: String) {
+        let dot: String
+        switch state {
+        case "listening": dot = "●  "
+        case "fast": dot = "⚡ "
+        case "agent": dot = "◆  "
+        case "done": dot = "✓  "
+        case "error": dot = "✕  "
+        default: dot = ""
+        }
+        hud.stringValue = dot + text
+        hud.sizeToFit()
+        let w = min(max(hud.frame.width + 36, 180), screenFrame.width - 80)
+        let h: CGFloat = 40
+        pill.frame = NSRect(x: (screenFrame.width - w) / 2, y: 72, width: w, height: h)
+        hud.frame = NSRect(x: 18, y: (h - hud.frame.height) / 2, width: w - 36, height: hud.frame.height)
+        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.12; pill.animator().alphaValue = 1 }
+        hideHud?.cancel()
+        if state == "done" || state == "error" {
+            let item = DispatchWorkItem { [weak self] in
+                NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.25; self?.pill.animator().alphaValue = 0 }
+            }
+            hideHud = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: item)
+        }
+    }
+
+    // A labelled box around something on screen (Accessibility coordinates), fading after a few seconds.
+    func highlight(_ r: CGRect, label: String, color: NSColor) {
+        guard let root = window.contentView?.layer else { return }
+        let box = CALayer()
+        box.frame = CGRect(x: r.minX - 4, y: screenFrame.height - r.maxY - 4, width: r.width + 8, height: r.height + 8)
+        box.borderColor = color.cgColor
+        box.borderWidth = 2.5
+        box.cornerRadius = 8
+        box.backgroundColor = color.withAlphaComponent(0.08).cgColor
+        if !label.isEmpty {
+            let tag = CATextLayer()
+            tag.string = " \(label) "
+            tag.fontSize = 13
+            tag.foregroundColor = NSColor.black.cgColor
+            tag.backgroundColor = color.cgColor
+            tag.cornerRadius = 4
+            tag.contentsScale = window.backingScaleFactor
+            let w = min(CGFloat(label.count) * 7.6 + 14, 420)
+            tag.frame = CGRect(x: 0, y: box.frame.height + 2, width: w, height: 19)
+            box.addSublayer(tag)
+        }
+        root.addSublayer(box)
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 0.96; grow.toValue = 1; grow.duration = 0.18
+        grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        box.add(grow, forKey: "grow")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+            CATransaction.begin(); CATransaction.setAnimationDuration(0.4)
+            CATransaction.setCompletionBlock { box.removeFromSuperlayer() }
+            box.opacity = 0
+            CATransaction.commit()
+        }
+    }
+
+    // x, y in Accessibility (top-left origin) screen coordinates.
+    func ghost(_ name: String, x: CGFloat, y: CGFloat, color: NSColor, label: String) {
+        guard let root = window.contentView?.layer else { return }
+        let p = CGPoint(x: x, y: screenFrame.height - y)
+        let layer: CALayer
+        if let g = ghosts[name] { layer = g } else {
+            layer = CALayer()
+            layer.bounds = CGRect(x: 0, y: 0, width: 26, height: 26)
+            layer.cornerRadius = 13
+            layer.borderWidth = 3
+            layer.position = p
+            root.addSublayer(layer)
+            ghosts[name] = layer
+            let text = CATextLayer()
+            text.name = "label"
+            text.fontSize = 12
+            text.contentsScale = window.backingScaleFactor
+            text.frame = CGRect(x: 30, y: 4, width: 220, height: 18)
+            layer.addSublayer(text)
+        }
+        layer.borderColor = color.cgColor
+        layer.backgroundColor = color.withAlphaComponent(0.18).cgColor
+        if let t = layer.sublayers?.first(where: { $0.name == "label" }) as? CATextLayer {
+            t.string = label
+            t.foregroundColor = color.cgColor
+        }
+        let move = CABasicAnimation(keyPath: "position")
+        move.fromValue = layer.presentation()?.position ?? layer.position
+        move.toValue = p
+        move.duration = 0.18
+        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        layer.position = p
+        layer.add(move, forKey: "move")
+        let pulse = CABasicAnimation(keyPath: "transform.scale")
+        pulse.fromValue = 1.6; pulse.toValue = 1.0; pulse.duration = 0.25
+        pulse.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        layer.add(pulse, forKey: "pulse")
+        layer.opacity = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1; fade.toValue = 0; fade.beginTime = CACurrentMediaTime() + 1.4; fade.duration = 0.4
+        fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
+        layer.add(fade, forKey: "fade")
+    }
+}
+
+// MARK: - Speech (on-device, streaming)
+// Modes: "ptt" listens only while the push-to-talk key is held and finishes on release (exact, no silence wait);
+// "always" and "wake" listen all the time and finish after real silence. Apple's recogniser marks a result final at
+// every short pause, so finished segments are joined into one utterance instead of each becoming a command.
+
+final class Listener {
+    let recognizer: SFSpeechRecognizer?
+    // Microphone through a capture session, not AVAudioEngine: the engine ties input to the speaker output, and a Bluetooth
+    // headset switching to its call microphone changes both and stops the engine over and over.
+    let session = AVCaptureSession()
+    let audioOut = AVCaptureAudioDataOutput()
+    let audioQueue = DispatchQueue(label: "blink.audio", qos: .userInteractive)
+    var sink: AudioSink?
+    var micName = "unknown"
+    var runtimeObserver: NSObjectProtocol?
+    var request: SFSpeechAudioBufferRecognitionRequest?
+    var task: SFSpeechRecognitionTask?
+    var requestStarted: Double = 0
+    let lock = NSLock()
+    var committed = ""      // finished segments of the current utterance
+    var lastText = ""       // the segment being heard now
+    var lastChange: Double = 0 // when the words last changed
+    var utteranceStart: Double = 0
+    var endTimer: DispatchWorkItem?
+    var running = false
+    var finished = true
+    var extended = false
+    var pttActive = false
+    let mode: String
+    let silenceMs: Int
+    var watchdog: Timer?
+    var configObserver: NSObjectProtocol?
+    var lastStart: Double = 0
+    var restarting = false
+    var pttBuffers = 0      // audio chunks received while the key was held
+    var pttPeak: Float = 0  // loudest sample while the key was held (0…1)
+    // A sentence that stops on one of these words is almost never finished ("open the…", "search for…").
+    static let dangling: Set<String> = ["open", "close", "search", "find", "go", "play", "type", "show", "the", "a", "an", "to", "and",
+        "for", "in", "on", "of", "my", "then", "with", "about", "called", "named", "into", "from", "at", "is", "what", "which", "how",
+        "can", "could", "please", "also", "draw", "add", "make", "write", "reply", "send", "tell", "but", "or", "so", "if"]
+
+    init(locale: String, silenceMs: Int, mode: String) {
+        recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale))
+        self.silenceMs = silenceMs
+        self.mode = mode
+    }
+
+    var full: String { [committed, lastText].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    func start(completion: @escaping (String?) -> Void) {
+        SFSpeechRecognizer.requestAuthorization { status in
+            guard status == .authorized else { completion("speech recognition not authorized (\(status.rawValue))"); return }
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                guard granted else { completion("microphone not authorized"); return }
+                DispatchQueue.main.async {
+                    self.watchDevices()
+                    do { try self.startEngine(); completion(nil) }
+                    catch {
+                        // No microphone yet (headset off or disconnected): start as soon as one connects.
+                        self.running = true
+                        emit(["event": "no_mic", "error": "\(error.localizedDescription)"])
+                        completion(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startEngine() throws {
+        guard let rec = recognizer, rec.isAvailable else { throw NSError(domain: "blink", code: 1, userInfo: [NSLocalizedDescriptionKey: "recognizer unavailable for locale"]) }
+        guard let device = AVCaptureDevice.default(for: .audio) else { throw NSError(domain: "blink", code: 2, userInfo: [NSLocalizedDescriptionKey: "no microphone"]) }
+        micName = device.localizedName
+        session.beginConfiguration()
+        for i in session.inputs { session.removeInput(i) }
+        let input = try AVCaptureDeviceInput(device: device)
+        guard session.canAddInput(input) else { session.commitConfiguration(); throw NSError(domain: "blink", code: 3, userInfo: [NSLocalizedDescriptionKey: "can't use \(micName)"]) }
+        session.addInput(input)
+        if sink == nil {
+            let s = AudioSink(); s.listener = self; sink = s
+            audioOut.setSampleBufferDelegate(s, queue: audioQueue)
+            if session.canAddOutput(audioOut) { session.addOutput(audioOut) }
+        }
+        session.commitConfiguration()
+        audioQueue.async { self.session.startRunning() }
+        running = true
+        if mode != "ptt" { beginUtterance() }
+        if runtimeObserver == nil { runtimeObserver = NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] n in
+            emit(["event": "audio_error", "error": "\((n.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? "capture error")"])
+            self?.reconnect("capture error")
+        } }
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, self.running else { return }
+            if !self.session.isRunning && !self.session.inputs.isEmpty { self.reconnect("microphone stopped") }
+            else if self.mode != "ptt" && self.full.isEmpty && nowMs() - self.requestStarted > 50_000 { self.newSegment() } // recogniser tasks go stale
+        }
+        emit(["event": "listening", "onDevice": rec.supportsOnDeviceRecognition, "locale": rec.locale.identifier, "mode": mode, "mic": micName])
+    }
+
+    var deviceObservers: [NSObjectProtocol] = []
+    func watchDevices() {
+        guard deviceObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        deviceObservers.append(nc.addObserver(forName: AVCaptureDevice.wasConnectedNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let d = n.object as? AVCaptureDevice, d.hasMediaType(.audio) else { return }
+            if !self.session.isRunning || self.session.inputs.isEmpty {
+                do { try self.startEngine(); emit(["event": "mic_connected", "mic": d.localizedName]) } catch {}
+            }
+        })
+        deviceObservers.append(nc.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: .main) { [weak self] n in
+            guard let self, let d = n.object as? AVCaptureDevice, d.hasMediaType(.audio), d.localizedName == self.micName else { return }
+            emit(["event": "mic_lost", "mic": d.localizedName])
+            // fall back to whatever microphone is left, if any
+            if AVCaptureDevice.default(for: .audio) != nil { do { try self.startEngine() } catch {} }
+        })
+    }
+
+    func reconnect(_ why: String) {
+        guard running, !restarting else { return }
+        restarting = true
+        audioQueue.async {
+            self.session.stopRunning()
+            self.session.startRunning()
+            DispatchQueue.main.async {
+                self.restarting = false
+                emit(["event": "audio_restart", "reason": why, "mic": self.micName])
+                if self.pttActive { self.newSegment() }
+            }
+        }
+    }
+
+    // Called on the audio queue for every chunk the microphone delivers.
+    func onAudio(_ sb: CMSampleBuffer, level: Float?) {
+        lock.lock(); let r = request; let talking = pttActive; lock.unlock()
+        r?.appendAudioSampleBuffer(sb)
+        if talking {
+            pttBuffers += 1
+            if let level { pttPeak = max(pttPeak, level) }
+        }
+    }
+
+    func stop() {
+        running = false
+        watchdog?.invalidate()
+        audioQueue.async { self.session.stopRunning() }
+        lock.lock(); request?.endAudio(); task?.cancel(); request = nil; task = nil; lock.unlock()
+    }
+
+    // MARK: push-to-talk
+    func pttDown() {
+        guard running, !pttActive else { return }
+        pttBuffers = 0; pttPeak = 0
+        pttActive = true
+        beginUtterance()
+        emit(["event": "ptt_down", "t": nowMs()])
+    }
+
+    func pttUp() {
+        guard pttActive else { return }
+        pttActive = false
+        let mic = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown"
+        emit(["event": "ptt_up", "t": nowMs(), "buffers": pttBuffers, "peak": Double(pttPeak), "mic": mic, "engineRunning": session.isRunning])
+        lock.lock(); let r = request; lock.unlock()
+        r?.endAudio() // the recogniser now sends its final result for the last segment
+        // Words that haven't changed for 150 ms are what you said: act now instead of waiting for the recogniser's final pass.
+        if !full.isEmpty && nowMs() - lastChange > 150 { finishUtterance(); return }
+        let item = DispatchWorkItem { [weak self] in self?.finishUtterance() }
+        endTimer?.cancel(); endTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450), execute: item)
+    }
+
+    // MARK: utterances and segments
+    private func beginUtterance() {
+        committed = ""; lastText = ""; utteranceStart = 0; finished = false; extended = false
+        endTimer?.cancel()
+        newSegment()
+    }
+
+    private func newSegment() {
+        guard running, let rec = recognizer else { return }
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        req.taskHint = .dictation
+        req.addsPunctuation = false
+        lock.lock()
+        request?.endAudio(); task?.cancel()
+        request = req
+        lock.unlock()
+        lastText = ""
+        requestStarted = nowMs()
+        task = rec.recognitionTask(with: req) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let text = result.bestTranscription.formattedString
+                DispatchQueue.main.async { self.onResult(text, isFinal: result.isFinal, req: req) }
+            } else if error != nil {
+                DispatchQueue.main.async { if self.request === req { self.onResult(self.lastText, isFinal: true, req: req) } }
+            }
+        }
+    }
+
+    private func onResult(_ text: String, isFinal: Bool, req: SFSpeechAudioBufferRecognitionRequest) {
+        guard request === req, !finished else { return }
+        if !text.isEmpty {
+            if utteranceStart == 0 { utteranceStart = nowMs(); emit(["event": "speech_start", "t": utteranceStart]) }
+            if text != lastText { lastText = text; lastChange = nowMs(); emit(["event": "partial", "text": full, "t": nowMs()]) }
+        }
+        if isFinal {
+            committed = full; lastText = ""
+            if mode == "ptt" {
+                if pttActive { newSegment() } else { finishUtterance() }
+            } else {
+                newSegment()
+                if !committed.isEmpty { scheduleSilence() }
+            }
+            return
+        }
+        if mode != "ptt" && !text.isEmpty { scheduleSilence() }
+    }
+
+    private func scheduleSilence() {
+        endTimer?.cancel()
+        extended = false
+        let item = DispatchWorkItem { [weak self] in self?.endOfSilence() }
+        endTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(silenceMs), execute: item)
+    }
+
+    private func endOfSilence() {
+        let last = full.lowercased().split(separator: " ").last.map(String.init) ?? ""
+        if !extended && Listener.dangling.contains(last) {
+            // Probably mid-sentence: give the speaker more time once before finishing.
+            extended = true
+            emit(["event": "hold", "word": last, "t": nowMs()])
+            let item = DispatchWorkItem { [weak self] in self?.finishUtterance() }
+            endTimer = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(silenceMs + 1100), execute: item)
+            return
+        }
+        finishUtterance()
+    }
+
+    private func finishUtterance() {
+        guard !finished else { return }
+        endTimer?.cancel()
+        let text = full.trimmingCharacters(in: .whitespaces)
+        finished = true
+        if !text.isEmpty {
+            emit(["event": "final", "text": text, "speechStart": utteranceStart, "t": nowMs(), "silenceMs": mode == "ptt" ? 0 : silenceMs, "ptt": mode == "ptt"])
+        } else if mode == "ptt" {
+            emit(["event": "ptt_empty", "t": nowMs()])
+        }
+        if mode == "ptt" {
+            lock.lock(); request?.endAudio(); task?.cancel(); request = nil; task = nil; lock.unlock()
+        } else {
+            beginUtterance()
+        }
+    }
+}
+
+final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    weak var listener: Listener?
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        // Peak level from the capture connection, in dB → 0…1
+        let db = connection.audioChannels.first?.peakHoldLevel
+        listener?.onAudio(sampleBuffer, level: db.map { powf(10, $0 / 20) })
+    }
+}
+
+// Push-to-talk key: a modifier held down (default Right Option, keycode 61). Device masks tell left and right apart.
+let pttKeyCode = UInt16(ProcessInfo.processInfo.environment["BLINK_PTT_KEYCODE"] ?? "61") ?? 61
+let pttMasks: [UInt16: UInt] = [63: 0x800000, 61: 0x40, 58: 0x20, 54: 0x10, 55: 0x08, 62: 0x2000, 59: 0x01, 60: 0x04, 56: 0x02]
+func handleFlags(_ e: NSEvent) {
+    guard e.keyCode == pttKeyCode, let l = listener, l.mode == "ptt" else { return }
+    let down: Bool
+    if e.keyCode == 63 { down = e.modifierFlags.contains(.function) }
+    else if let mask = pttMasks[e.keyCode] { down = (e.modifierFlags.rawValue & mask) != 0 }
+    else { down = !l.pttActive }
+    if down { l.pttDown() } else { l.pttUp() }
+}
+
+// MARK: - Canvas (a full-screen live diagram the agent draws as you talk)
+
+final class Canvas: NSObject, WKNavigationDelegate {
+    var window: NSWindow?
+    var web: WKWebView?
+    var loaded = false
+
+    // Builds the window and loads the page without showing it, so the first "open a canvas" is instant.
+    func prepare(html: String) {
+        if window == nil { build(html: html) }
+    }
+
+    func show(html: String) {
+        prepare(html: html)
+        window?.alphaValue = 0
+        window?.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.2; window?.animator().alphaValue = 1 }
+    }
+
+    private func build(html: String) {
+        do {
+            let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let w = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = .floating
+            w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            w.backgroundColor = NSColor(red: 0.04, green: 0.05, blue: 0.06, alpha: 1)
+            let v = WKWebView(frame: frame)
+            v.navigationDelegate = self
+            v.setValue(false, forKey: "drawsBackground")
+            w.contentView = v
+            let url = URL(fileURLWithPath: html)
+            v.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            window = w; web = v
+        }
+    }
+
+    func hide() {
+        guard let w = window else { return }
+        NSAnimationContext.runAnimationGroup({ ctx in ctx.duration = 0.15; w.animator().alphaValue = 0 }, completionHandler: { w.orderOut(nil) })
+    }
+
+    var visible: Bool { window?.isVisible == true && (window?.alphaValue ?? 0) > 0 }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
+
+    func render(_ data: [String: Any], attempt: Int = 0, done: @escaping (Any?, String?) -> Void) {
+        guard let web else { done(nil, "canvas is not open"); return }
+        if !loaded {
+            if attempt > 60 { done(nil, "canvas page did not load"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.render(data, attempt: attempt + 1, done: done) }
+            return
+        }
+        web.callAsyncJavaScript("return await window.blinkRender(data)", arguments: ["data": data], in: nil, in: .page) { result in
+            switch result {
+            case .success(let v): done(v, nil)
+            case .failure(let e): done(nil, e.localizedDescription)
+            }
+        }
+    }
+}
+let canvas = Canvas()
+
+// MARK: - Accessibility
+
+let refLock = NSLock()
+var refs: [String: AXUIElement] = [:]
+var refCounter = 0
+
+func axAttr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+    var v: AnyObject?
+    return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+}
+func axString(_ el: AXUIElement, _ name: String) -> String? {
+    guard let v = axAttr(el, name) else { return nil }
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return nil
+}
+func axElement(_ el: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let v = axAttr(el, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return (v as! AXUIElement)
+}
+func axFrame(_ el: AXUIElement) -> CGRect? {
+    guard let pv = axAttr(el, kAXPositionAttribute), let sv = axAttr(el, kAXSizeAttribute) else { return nil }
+    var p = CGPoint.zero, s = CGSize.zero
+    AXValueGetValue(pv as! AXValue, .cgPoint, &p)
+    AXValueGetValue(sv as! AXValue, .cgSize, &s)
+    return CGRect(origin: p, size: s)
+}
+
+let appAliases: [String: String] = ["chrome": "google chrome", "vs code": "visual studio code", "vscode": "visual studio code",
+    "settings": "system settings", "teams": "microsoft teams", "word": "microsoft word", "excel": "microsoft excel",
+    "powerpoint": "microsoft powerpoint", "outlook": "microsoft outlook", "opera": "opera gx", "whatsapp": "whatsapp"]
+func canonical(_ name: String) -> String { let n = name.lowercased().trimmingCharacters(in: .whitespaces); return appAliases[n] ?? n }
+
+// Finds an installed app by name: exact, then prefix, then contains; shortest name wins ties.
+func findAppURL(_ query: String) -> URL? {
+    let q = canonical(query).replacingOccurrences(of: ".app", with: "")
+    let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+    var best: (url: URL, score: Int, len: Int)?
+    for d in dirs {
+        guard let items = try? FileManager.default.contentsOfDirectory(atPath: d) else { continue }
+        for item in items where item.hasSuffix(".app") {
+            let name = String(item.dropLast(4)).lowercased().replacingOccurrences(of: "\u{200e}", with: "")
+            let score: Int? = name == q ? 0 : name.hasPrefix(q) ? 1 : name.contains(q) ? 2 : nil
+            guard let sc = score else { continue }
+            if best == nil || sc < best!.score || (sc == best!.score && name.count < best!.len) {
+                best = (URL(fileURLWithPath: d).appendingPathComponent(item), sc, name.count)
+            }
+        }
+    }
+    return best?.url
+}
+
+func runningApp(_ query: Any?) -> NSRunningApplication? {
+    let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+    if let pid = query as? Int { return apps.first { Int($0.processIdentifier) == pid } }
+    guard let raw = query as? String, !raw.isEmpty else { return NSWorkspace.shared.frontmostApplication }
+    let q = canonical(raw)
+    return apps.first { ($0.localizedName ?? "").lowercased() == q }
+        ?? apps.first { ($0.localizedName ?? "").lowercased().hasPrefix(q) }
+        ?? apps.first { ($0.localizedName ?? "").lowercased().contains(q) }
+        ?? apps.first { ($0.bundleIdentifier ?? "").lowercased().contains(q) }
+}
+
+let actionableRoles: Set<String> = ["AXButton", "AXTextField", "AXTextArea", "AXSearchField", "AXCheckBox", "AXRadioButton",
+    "AXPopUpButton", "AXMenuButton", "AXLink", "AXTab", "AXComboBox", "AXMenuItem", "AXSlider", "AXCell", "AXRow", "AXDisclosureTriangle",
+    "AXSecureTextField", "AXIncrementor", "AXSegmentedControl", "AXTabGroup"]
+
+func prepared(_ app: NSRunningApplication) -> AXUIElement {
+    let appEl = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(appEl, 0.4)
+    // Chromium and Electron only build their tree when asked.
+    AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    if isChromium(app) { AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+    return appEl
+}
+func isChromium(_ app: NSRunningApplication) -> Bool {
+    let b = (app.bundleIdentifier ?? "").lowercased()
+    return ["chrome", "chromium", "opera", "brave", "edgemac", "vivaldi", "thebrowser", "comet"].contains { b.contains($0) }
+}
+
+// Readable text of the front window (page text in browsers), for "find" and "what does it say" requests.
+var msg_retry_ok = true
+func windowText(app: NSRunningApplication, maxChars: Int) -> [String: Any] {
+    let t0 = nowMs()
+    let appEl = prepared(app)
+    guard let w = axElement(appEl, kAXFocusedWindowAttribute) ?? axElement(appEl, kAXMainWindowAttribute) else {
+        return ["app": app.localizedName ?? "", "text": "", "ms": Int(nowMs() - t0), "note": "no window"]
+    }
+    var out: [String] = []
+    var chars = 0, nodes = 0
+    var url = ""
+    func walk(_ el: AXUIElement, depth: Int) {
+        if chars >= maxChars || nodes > 6000 || depth > 60 { return }
+        nodes += 1
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        if role == "AXWebArea" && url.isEmpty, let u = axAttr(el, "AXURL") { url = (u as? URL)?.absoluteString ?? "\(u)" }
+        var piece = ""
+        switch role {
+        case "AXStaticText": piece = axString(el, kAXValueAttribute) ?? ""
+        case "AXHeading": piece = "# " + (axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? "")
+        case "AXLink":
+            let t = axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? ""
+            if !t.isEmpty { piece = "[link] " + t }
+        case "AXTextField", "AXTextArea", "AXSearchField":
+            if let v = axString(el, kAXValueAttribute), v.count < 400 { piece = "[field] " + v }
+        default: break
+        }
+        piece = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !piece.isEmpty && piece != "# " && out.last != piece { out.append(piece); chars += piece.count + 1 }
+        if role == "AXStaticText" || role == "AXLink" && !piece.isEmpty { return }
+        guard let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] else { return }
+        for k in kids { walk(k, depth: depth + 1); if chars >= maxChars { return } }
+    }
+    walk(w, depth: 0)
+    if chars < 200 && isChromium(app) && msg_retry_ok {
+        // A browser builds its page tree on first request; give it a moment once.
+        msg_retry_ok = false
+        Thread.sleep(forTimeInterval: 0.25)
+        let again = windowText(app: app, maxChars: maxChars)
+        msg_retry_ok = true
+        return again
+    }
+    var text = out.joined(separator: "\n")
+    if text.count > maxChars { text = String(text.prefix(maxChars)) }
+    return ["app": app.localizedName ?? "", "window": axString(w, kAXTitleAttribute) ?? "", "url": url, "text": text,
+            "chars": text.count, "truncated": chars >= maxChars, "ms": Int(nowMs() - t0)]
+}
+
+// Browser tabs of the front window: Chromium shows them as radio buttons, Safari as tabs.
+func tabs(app: NSRunningApplication) -> [(title: String, el: AXUIElement)] {
+    let appEl = prepared(app)
+    guard let w = axElement(appEl, kAXFocusedWindowAttribute) ?? axElement(appEl, kAXMainWindowAttribute) else { return [] }
+    var out: [(String, AXUIElement)] = []
+    var seen = 0
+    func walk(_ el: AXUIElement, depth: Int) {
+        if depth > 14 || seen > 3000 { return }
+        seen += 1
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        if role == "AXWebArea" { return } // tabs live in the browser chrome, not the page
+        if role == "AXRadioButton" || role == "AXTab" {
+            let t = axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? ""
+            if !t.isEmpty { out.append((t, el)) }
+        }
+        guard let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] else { return }
+        for k in kids { walk(k, depth: depth + 1) }
+    }
+    walk(w, depth: 0)
+    return out
+}
+
+// Every piece of text in the front window that contains the query, on screen or scrolled out of view.
+func findTextElements(app: NSRunningApplication, query: String, max: Int) -> (window: CGRect, hits: [(el: AXUIElement, text: String, role: String)]) {
+    let appEl = prepared(app)
+    guard let w = axElement(appEl, kAXFocusedWindowAttribute) ?? axElement(appEl, kAXMainWindowAttribute) else { return (.zero, []) }
+    let q = query.lowercased()
+    var out: [(AXUIElement, String, String)] = []
+    var nodes = 0
+    func walk(_ el: AXUIElement, depth: Int) {
+        if out.count >= max || nodes > 60000 || depth > 80 { return }
+        nodes += 1
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        if ["AXStaticText", "AXLink", "AXButton", "AXHeading", "AXCell", "AXMenuItem", "AXTextField", "AXTextArea"].contains(role) {
+            let t = [axString(el, kAXValueAttribute), axString(el, kAXTitleAttribute), axString(el, kAXDescriptionAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+            if t.lowercased().contains(q) {
+                out.append((el, String(t.prefix(140)), role))
+                if role == "AXStaticText" { return }
+            }
+        }
+        guard let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] else { return }
+        for k in kids { walk(k, depth: depth + 1) }
+    }
+    walk(w, depth: 0)
+    return (axFrame(w) ?? (NSScreen.main?.frame ?? .zero), out)
+}
+
+// Scrolls the first element into view if none of them is visible, then boxes every one that is on screen.
+// Returns (boxes drawn, whether it scrolled).
+func showAndHighlight(_ els: [(el: AXUIElement, label: String)], window: CGRect) -> (Int, Bool) {
+    let visible: (AXUIElement) -> CGRect? = { el in
+        guard let f = axFrame(el), f.width > 1, f.height > 1, f.intersects(window) else { return nil }
+        return f
+    }
+    var scrolled = false
+    if let first = els.first, !els.contains(where: { visible($0.el) != nil }) {
+        if AXUIElementPerformAction(first.el, "AXScrollToVisible" as CFString) == .success { scrolled = true; Thread.sleep(forTimeInterval: 0.3) }
+    }
+    let boxes = els.compactMap { e in visible(e.el).map { ($0, e.label) } }
+    DispatchQueue.main.async { for (r, l) in boxes { overlay.highlight(r, label: l, color: .systemGreen) } }
+    return (boxes.count, scrolled)
+}
+
+func snapshot(app: NSRunningApplication, maxNodes: Int) -> [String: Any] {
+    let t0 = nowMs()
+    let appEl = prepared(app)
+    var lines: [String] = []
+    var count = 0
+    let prefix = String((app.localizedName ?? "app").prefix(2)).lowercased()
+    var newRefs: [String: AXUIElement] = [:]
+    let window = axElement(appEl, kAXFocusedWindowAttribute) ?? axElement(appEl, kAXMainWindowAttribute)
+    let windowTitle = window.flatMap { axString($0, kAXTitleAttribute) } ?? ""
+    func walk(_ el: AXUIElement, depth: Int) {
+        if count >= maxNodes || depth > 30 { return }
+        let role = axString(el, kAXRoleAttribute) ?? ""
+        let title = axString(el, kAXTitleAttribute) ?? ""
+        let desc = axString(el, kAXDescriptionAttribute) ?? ""
+        let value = (axString(el, kAXValueAttribute) ?? "")
+        let help = axString(el, kAXHelpAttribute) ?? ""
+        let label = [title, desc, help].first { !$0.isEmpty } ?? ""
+        let keep = actionableRoles.contains(role) || (role == "AXStaticText" && !value.isEmpty && value.count < 80 && depth < 14)
+        if keep && (!label.isEmpty || !value.isEmpty || role.contains("Text") || role == "AXSearchField") {
+            refLock.lock(); refCounter += 1; let ref = "\(prefix)\(refCounter)"; refLock.unlock()
+            newRefs[ref] = el
+            var line = "[\(ref)] \(role.replacingOccurrences(of: "AX", with: ""))"
+            if !label.isEmpty { line += " \"\(label.prefix(60))\"" }
+            if !value.isEmpty && value != label { line += " =\"\(value.prefix(60))\"" }
+            lines.append(line)
+            count += 1
+        }
+        guard let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] else { return }
+        for k in kids { walk(k, depth: depth + 1); if count >= maxNodes { return } }
+    }
+    if let w = window { walk(w, depth: 0) }
+    // Menu bar items are cheap and very useful ("File > New Window").
+    if let bar = axElement(appEl, kAXMenuBarAttribute), let menus = axAttr(bar, kAXChildrenAttribute) as? [AXUIElement] {
+        let names = menus.compactMap { axString($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
+        lines.append("menus: " + names.joined(separator: " | "))
+    }
+    refLock.lock(); for (k, v) in newRefs { refs[k] = v }; refLock.unlock()
+    return ["app": app.localizedName ?? "", "pid": Int(app.processIdentifier), "window": windowTitle,
+            "tree": lines.joined(separator: "\n"), "nodes": count, "ms": Int(nowMs() - t0)]
+}
+
+func element(_ ref: String) -> AXUIElement? { refLock.lock(); defer { refLock.unlock() }; return refs[ref] }
+
+// MARK: - Keyboard
+
+let keyCodes: [String: CGKeyCode] = [
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+    "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+    "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41,
+    "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51,
+    "escape": 53, "esc": 53, "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
+    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "forwarddelete": 117]
+
+func post(_ e: CGEvent, pid: pid_t?) { if let pid { e.postToPid(pid) } else { e.post(tap: .cghidEventTap) } }
+
+func pressCombo(_ combo: String, pid: pid_t?) -> String? {
+    var flags: CGEventFlags = []
+    var key: CGKeyCode?
+    for raw in combo.lowercased().split(whereSeparator: { $0 == "+" || $0 == " " }) {
+        let p = String(raw)
+        switch p {
+        case "cmd", "command": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "opt", "option", "alt": flags.insert(.maskAlternate)
+        case "ctrl", "control": flags.insert(.maskControl)
+        case "fn": flags.insert(.maskSecondaryFn)
+        default: key = keyCodes[p]
+        }
+    }
+    guard let k = key else { return "unknown key in \(combo)" }
+    let src = CGEventSource(stateID: .hidSystemState)
+    guard let down = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true),
+          let up = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false) else { return "event failed" }
+    down.flags = flags; up.flags = flags
+    post(down, pid: pid); post(up, pid: pid)
+    return nil
+}
+
+func typeText(_ text: String, pid: pid_t?) {
+    let src = CGEventSource(stateID: .hidSystemState)
+    let units = Array(text.utf16)
+    var i = 0
+    while i < units.count {
+        let chunk = Array(units[i..<min(i + 20, units.count)])
+        if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+           let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
+            down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            post(down, pid: pid); post(up, pid: pid)
+        }
+        i += 20
+    }
+}
+
+// MARK: - Commands
+
+var overlay: Overlay!
+var listener: Listener?
+let workQueue = DispatchQueue(label: "blink.work", qos: .userInteractive, attributes: .concurrent)
+
+func colorFor(_ name: String) -> NSColor {
+    let palette: [NSColor] = [.systemGreen, .systemBlue, .systemPink, .systemOrange, .systemTeal]
+    return palette[abs(name.hashValue) % palette.count]
+}
+
+func showGhost(on el: AXUIElement, name: String, label: String) {
+    guard let f = axFrame(el) else { return }
+    DispatchQueue.main.async { overlay.ghost(name, x: f.midX, y: f.midY, color: colorFor(name), label: label) }
+}
+
+func handle(_ msg: [String: Any]) {
+    let id = msg["id"] ?? NSNull()
+    let cmd = msg["cmd"] as? String ?? ""
+    let agent = msg["agent"] as? String ?? "blink"
+    let t0 = nowMs()
+    func reply(error: String, extra: [String: Any]) { var e = extra; e["error"] = error; e["ok"] = false; e["id"] = id; e["ms"] = Int(nowMs() - t0); emit(e) }
+    func reply(_ extra: [String: Any] = [:], error: String? = nil) {
+        var r: [String: Any] = ["id": id, "ok": error == nil, "ms": Int(nowMs() - t0)]
+        if let error { r["error"] = error }
+        for (k, v) in extra { r[k] = v }
+        emit(r)
+    }
+    switch cmd {
+    case "perm":
+        reply(["accessibility": AXIsProcessTrusted(), "speech": SFSpeechRecognizer.authorizationStatus().rawValue,
+               "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue])
+    case "apps":
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map {
+            ["name": $0.localizedName ?? "", "pid": Int($0.processIdentifier), "active": $0.isActive] as [String: Any] }
+        reply(["apps": apps])
+    case "frontmost":
+        let a = NSWorkspace.shared.frontmostApplication
+        reply(["name": a?.localizedName ?? "", "pid": Int(a?.processIdentifier ?? 0)])
+    case "open_app":
+        var name = msg["name"] as? String ?? ""
+        if ["browser", "the browser", "my browser", "default browser", "web browser", "internet"].contains(name.lowercased()),
+           let def = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) {
+            name = def.deletingPathExtension().lastPathComponent
+        }
+        if let profile = msg["profile"] as? String, !profile.isEmpty {
+            // A Chromium profile opens as its own window: open -na "<app>" --args --profile-directory=<dir>
+            let appName = findAppURL(name)?.deletingPathExtension().lastPathComponent ?? name
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = ["-na", appName, "--args", "--profile-directory=\(profile)"]
+            do { try p.run(); p.waitUntilExit() } catch { reply(error: "\(error)"); return }
+            if p.terminationStatus == 0 { reply(["name": appName, "profile": profile]) } else { reply(error: "could not open \(appName) with profile \(profile)") }
+        } else if let app = runningApp(name), app.activationPolicy == .regular, !name.isEmpty {
+            app.activate(options: [.activateAllWindows])
+            reply(["name": app.localizedName ?? name, "launched": false])
+        } else if let url = findAppURL(name) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { app, err in
+                if let err { reply(error: "\(err.localizedDescription)") } else { reply(["name": app?.localizedName ?? url.lastPathComponent, "launched": true]) }
+            }
+        } else { reply(error: "no app named \(name)") }
+    case "quit_app":
+        // Quitting is destructive, so only an exact name (or a known alias) counts, never a partial match.
+        let want = canonical(msg["name"] as? String ?? "")
+        guard !want.isEmpty, let app = NSWorkspace.shared.runningApplications.first(where: {
+            $0.activationPolicy == .regular && (($0.localizedName ?? "").lowercased().replacingOccurrences(of: "\u{200e}", with: "") == want)
+        }) else { reply(error: "app not running"); return }
+        reply(["name": app.localizedName ?? "", "quit": app.terminate()])
+    case "open_url":
+        guard let s = msg["url"] as? String, let url = URL(string: s.contains("://") ? s : "https://" + s) else { reply(error: "bad url"); return }
+        if let a = msg["app"] as? String, !a.isEmpty, let appURL = runningApp(a)?.bundleURL ?? findAppURL(a) {
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, err in
+                if let err { reply(error: "\(err.localizedDescription)") } else { reply(["url": url.absoluteString, "app": appURL.lastPathComponent]) }
+            }
+        } else {
+            NSWorkspace.shared.open(url)
+            reply(["url": url.absoluteString])
+        }
+    case "snapshot":
+        guard AXIsProcessTrusted() else { reply(error: "Accessibility permission missing for this terminal"); return }
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        reply(snapshot(app: app, maxNodes: msg["max"] as? Int ?? 220))
+    case "prime":
+        var n = 0
+        for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular { _ = prepared(a); n += 1 }
+        reply(["apps": n])
+    case "tabs", "switch_tab":
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        let all = tabs(app: app)
+        if cmd == "tabs" { reply(["app": app.localizedName ?? "", "tabs": all.map { $0.title }]); return }
+        let words = (msg["query"] as? String ?? "").lowercased().split(separator: " ").map(String.init).filter { $0.count > 1 }
+        let scored = all.map { t -> (Int, (title: String, el: AXUIElement)) in
+            let title = t.title.lowercased()
+            return (words.filter { title.contains($0) }.count, t)
+        }.filter { $0.0 > 0 }.sorted { $0.0 > $1.0 }
+        guard let best = scored.first?.1 else { reply(error: "no open tab matches", extra: ["tabs": all.map { $0.title }.prefix(30).map { $0 }]); return }
+        showGhost(on: best.el, name: agent, label: String(best.title.prefix(40)))
+        _ = AXUIElementPerformAction(best.el, kAXPressAction as CFString)
+        app.activate()
+        reply(["tab": best.title, "app": app.localizedName ?? ""])
+    case "press_text":
+        // Presses the link or button whose text best matches, without a model: "open the Kipling link".
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        let q = (msg["query"] as? String ?? "").lowercased()
+        let appEl = prepared(app)
+        guard let w = axElement(appEl, kAXFocusedWindowAttribute) ?? axElement(appEl, kAXMainWindowAttribute) else { reply(error: "no window"); return }
+        let screen = NSScreen.main?.frame ?? .zero
+        var best: (el: AXUIElement, text: String, score: Int)?
+        var nodes = 0
+        func walk(_ el: AXUIElement, depth: Int) {
+            if nodes > 9000 || depth > 70 { return }
+            nodes += 1
+            let role = axString(el, kAXRoleAttribute) ?? ""
+            if ["AXLink", "AXButton", "AXMenuItem", "AXTab", "AXRadioButton", "AXCheckBox", "AXPopUpButton"].contains(role) {
+                var t = [axString(el, kAXTitleAttribute), axString(el, kAXDescriptionAttribute), axString(el, kAXValueAttribute)].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+                if t.isEmpty, let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+                    t = kids.compactMap { axString($0, kAXValueAttribute) ?? axString($0, kAXTitleAttribute) }.joined(separator: " ")
+                }
+                let lt = t.lowercased()
+                if !lt.isEmpty && lt.contains(q), let f = axFrame(el), f.intersects(screen) {
+                    let score = (lt == q ? 1000 : 0) - abs(lt.count - q.count) // exact text first, then the closest length
+                    if best == nil || score > best!.score { best = (el, t, score) }
+                }
+            }
+            guard let kids = axAttr(el, kAXChildrenAttribute) as? [AXUIElement] else { return }
+            for k in kids { walk(k, depth: depth + 1) }
+        }
+        walk(w, depth: 0)
+        guard let hit = best else { reply(error: "nothing called “\(q)” to press"); return }
+        showGhost(on: hit.el, name: agent, label: String(hit.text.prefix(40)))
+        let r = AXUIElementPerformAction(hit.el, kAXPressAction as CFString)
+        if r == .success { reply(["pressed": hit.text]) } else { reply(error: "could not press “\(hit.text)”") }
+    case "find_text":
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        let found = findTextElements(app: app, query: msg["query"] as? String ?? "", max: msg["max"] as? Int ?? 25)
+        var shown = 0, scrolled = false
+        if msg["highlight"] as? Bool != false, !found.hits.isEmpty {
+            let label = msg["label"] as? String ?? ""
+            (shown, scrolled) = showAndHighlight(found.hits.map { ($0.el, label) }, window: found.window)
+        }
+        reply(["app": app.localizedName ?? "", "count": found.hits.count, "onScreen": shown, "scrolled": scrolled,
+               "hits": found.hits.map { ["text": $0.text, "role": $0.role] }])
+    case "canvas":
+        let action = msg["action"] as? String ?? "render"
+        DispatchQueue.main.async {
+            if action == "hide" { canvas.hide(); reply(); return }
+            if action == "preload", let html = msg["html"] as? String { canvas.prepare(html: html); reply(); return }
+            if let html = msg["html"] as? String, !canvas.visible { canvas.show(html: html) }
+            if action == "show" { reply(); return }
+            canvas.render(msg["data"] as? [String: Any] ?? [:]) { v, err in
+                if let err { reply(error: err) } else if let d = v as? [String: Any], d["ok"] as? Bool == false { reply(error: d["error"] as? String ?? "render failed") } else { reply() }
+            }
+        }
+    case "highlight":
+        var rects: [(CGRect, String)] = []
+        var byRef: [(el: AXUIElement, label: String)] = []
+        for item in msg["items"] as? [[String: Any]] ?? [] {
+            if let ref = item["ref"] as? String, let el = element(ref.filter { $0.isLetter || $0.isNumber }) { byRef.append((el, item["label"] as? String ?? "")) }
+            else if let x = item["x"] as? Double, let y = item["y"] as? Double, let w = item["w"] as? Double, let h = item["h"] as? Double {
+                rects.append((CGRect(x: x, y: y, width: w, height: h), item["label"] as? String ?? ""))
+            }
+        }
+        var shown = 0, scrolled = false
+        if !byRef.isEmpty {
+            // refs from a snapshot may point below the fold: scroll the first into view before boxing
+            let win = (NSWorkspace.shared.frontmostApplication.map { prepared($0) }).flatMap { axElement($0, kAXFocusedWindowAttribute) }.flatMap { axFrame($0) } ?? (NSScreen.main?.frame ?? .zero)
+            (shown, scrolled) = showAndHighlight(byRef, window: win)
+        }
+        DispatchQueue.main.async { for (r, l) in rects { overlay.highlight(r, label: l, color: .systemGreen) } }
+        reply(["boxes": rects.count + shown, "scrolled": scrolled])
+    case "text":
+        guard AXIsProcessTrusted() else { reply(error: "Accessibility permission missing for this terminal"); return }
+        guard let app = runningApp(msg["app"]) else { reply(error: "app not running"); return }
+        let maxChars = msg["max"] as? Int ?? 6000
+        var r = windowText(app: app, maxChars: maxChars)
+        if msg["settle"] as? Bool == true {
+            // Wait for the page to load: enough text, and the same amount twice in a row (up to 3 s).
+            let start = nowMs()
+            var prev = -1
+            while nowMs() - start < 3000 {
+                let n = r["chars"] as? Int ?? 0
+                if n >= 300 && n == prev { break }
+                prev = n
+                Thread.sleep(forTimeInterval: 0.15)
+                r = windowText(app: app, maxChars: maxChars)
+            }
+            r["settledMs"] = Int(nowMs() - start)
+        }
+        reply(r)
+    case "press":
+        guard let ref = msg["ref"] as? String, let el = element(ref) else { reply(error: "unknown ref, take a new snapshot"); return }
+        showGhost(on: el, name: agent, label: axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? ref)
+        let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        if r == .success { reply(["via": "AXPress"]) }
+        else if AXUIElementPerformAction(el, "AXConfirm" as CFString) == .success { reply(["via": "AXConfirm"]) }
+        else if msg["mouse"] as? Bool == true, let f = axFrame(el) {
+            let p = CGPoint(x: f.midX, y: f.midY)
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            }
+            reply(["via": "mouse"])
+        } else { reply(error: "press failed (AX error \(r.rawValue)); retry with mouse:true") }
+    case "set_value":
+        guard let ref = msg["ref"] as? String, let el = element(ref) else { reply(error: "unknown ref, take a new snapshot"); return }
+        let text = msg["text"] as? String ?? ""
+        showGhost(on: el, name: agent, label: "“\(text.prefix(24))”")
+        AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let r = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString)
+        if r == .success { reply(["via": "AXValue"]) } else { reply(error: "set value failed (AX error \(r.rawValue)); focus it and use type") }
+    case "type":
+        let text = msg["text"] as? String ?? ""
+        let pid = (msg["app"] != nil) ? runningApp(msg["app"])?.processIdentifier : nil
+        typeText(text, pid: pid)
+        reply(["chars": text.count])
+    case "key":
+        let pid = (msg["app"] != nil) ? runningApp(msg["app"])?.processIdentifier : nil
+        if let e = pressCombo(msg["combo"] as? String ?? "", pid: pid) { reply(error: e) } else { reply() }
+    case "applescript":
+        let src = msg["source"] as? String ?? ""
+        DispatchQueue.main.async {
+            var err: NSDictionary?
+            let out = NSAppleScript(source: src)?.executeAndReturnError(&err)
+            if let err { reply(error: (err[NSAppleScript.errorMessage] as? String) ?? "applescript error") }
+            else { reply(["result": out?.stringValue ?? ""]) }
+        }
+    case "hud":
+        DispatchQueue.main.async { overlay.setHud(msg["text"] as? String ?? "", state: msg["state"] as? String ?? "") }
+        reply()
+    case "ghost":
+        let x = CGFloat(msg["x"] as? Double ?? 0), y = CGFloat(msg["y"] as? Double ?? 0)
+        DispatchQueue.main.async { overlay.ghost(agent, x: x, y: y, color: colorFor(agent), label: msg["label"] as? String ?? "") }
+        reply()
+    case "listen":
+        if msg["on"] as? Bool == false { DispatchQueue.main.async { listener?.stop() }; reply(); return }
+        let l = Listener(locale: msg["locale"] as? String ?? "en-US", silenceMs: msg["silenceMs"] as? Int ?? 550, mode: msg["mode"] as? String ?? "ptt")
+        listener = l
+        l.start { err in if let err { reply(error: err) } else { reply() } }
+    case "quit":
+        reply(); exit(0)
+    default:
+        reply(error: "unknown cmd \(cmd)")
+    }
+}
+
+// MARK: - Main
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+overlay = Overlay()
+Thread.detachNewThread {
+    while let line = readLine(strippingNewline: true) {
+        guard let data = line.data(using: .utf8),
+              let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+        let cmd = msg["cmd"] as? String ?? ""
+        // UI and speech work on the main thread; everything else runs concurrently so agents don't queue behind each other.
+        if ["hud", "ghost", "listen", "applescript"].contains(cmd) { DispatchQueue.main.async { handle(msg) } }
+        else { workQueue.async { handle(msg) } }
+    }
+    exit(0)
+}
+NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { handleFlags($0) }
+NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { handleFlags($0); return $0 }
+emit(["event": "ready", "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+app.run()
