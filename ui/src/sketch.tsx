@@ -168,7 +168,7 @@ function render(marks: Mark[], seed: number) {
       els.push(<Ink key={k + "b"} d={sketchRect(m.x + 6, m.y + 6, w - 12, h - 12, 8)} at={t + 0.2} dur={0.6} width={1.8} color="#8a7a3a" edge={false} />)
       if (title) els.push(...title.els)
       els.push(...body.els)
-      t = body.end
+      t = (title?.end ?? t + 0.6) + 0.5 // what comes next (arrows) draws while the note is still being written
     }
   })
   return { cards, els }

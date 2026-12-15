@@ -64,7 +64,7 @@ for (const v of voices) {
     if (v.asks && audits() > a0) { skipNext = true; break; } // it finished without asking: drop the answer line
     if (v.asks ? questions() > q0 : audits() > a0) break;
   }
-  await sleep(v.asks ? 1500 : /desktop/i.test(v.text) ? 16000 : 3500); // let the answer, or the drawing, be seen
+  await sleep(v.asks ? 1500 : /desktop/i.test(v.text) ? 22000 : 3500); // let the answer, or the drawing, be seen
 }
 await sleep(1500);
 
