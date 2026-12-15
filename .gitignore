@@ -7,3 +7,4 @@ logs/
 .impeccable/
 .claude/
 bench/*.jsonl
+ui/dist/

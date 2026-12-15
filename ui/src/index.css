@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+body.demo { background: #1d2230 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Cpath d='M0 39.5h40M39.5 0v40' stroke='%23ffffff10'/%3E%3C/svg%3E"); }
+
+@keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+.shimmer {
+  background: linear-gradient(90deg, #ffffff66 0%, #ffffff66 40%, #fff 50%, #ffffff66 60%, #ffffff66 100%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 1.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; color: #ffffffb0; background: none; } }

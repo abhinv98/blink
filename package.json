@@ -15,7 +15,8 @@
     "test": "node --test test/*.test.ts",
     "report": "node src/report.ts",
     "watch": "node src/report.ts --watch",
-    "bench:parity": "node bench/parity.ts"
+    "bench:parity": "node bench/parity.ts",
+    "build:ui": "cd ui && npm install && npm run build"
   },
   "license": "MIT",
   "dependencies": {

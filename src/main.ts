@@ -44,7 +44,7 @@ if (USE_AGENT) {
   agent.onText = (t) => native.hud(t, "done");
   agent.onActionsDone = () => native.hud("Done", "done");
   agent.askUser = (question) => new Promise((resolve) => {
-    native.hud(`${question}  (say yes or no)`, "agent");
+    native.hud(question, "confirm");
     console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
     const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
     pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
@@ -222,7 +222,7 @@ async function run(h: Heard) {
     writeAudit({ ...base, path: "none", ok: false, error: "no fast match and Claude is off", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
     return;
   }
-  native.hud(h.text, "agent");
+  native.hud(h.text, "command");
   const me = { text: h.text, final: h.final, superseded: false };
   lastClaude = me;
   // Questions about a page: read it now, in parallel with the snapshot, so Claude can answer in one call.

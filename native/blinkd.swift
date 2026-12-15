@@ -20,18 +20,21 @@ func emit(_ obj: [String: Any]) {
 func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
 func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
 
-// MARK: - Overlay (HUD pill + ghost cursors)
+// MARK: - Overlay
+// A click-through window over the whole screen showing native/overlay.html (built from ui/): the island with what
+// Blink heard and is doing, ghost cursors, highlight boxes. Calls made before the page has loaded are queued.
 
-final class Overlay {
+final class Overlay: NSObject, WKNavigationDelegate {
     var window: NSWindow!
-    let hud = NSTextField(labelWithString: "")
-    let pill = NSView()
-    var ghosts: [String: CALayer] = [:]
-    var hideHud: DispatchWorkItem?
+    let web: WKWebView
+    var loaded = false
+    var queue: [String] = []
     let screenFrame: NSRect
 
-    init() {
+    override init() {
         screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        web = WKWebView(frame: NSRect(origin: .zero, size: screenFrame.size))
+        super.init()
         window = NSWindow(contentRect: screenFrame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -39,125 +42,44 @@ final class Overlay {
         window.ignoresMouseEvents = true
         window.hasShadow = false
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let root = NSView(frame: screenFrame)
-        root.wantsLayer = true
-        window.contentView = root
-
-        pill.wantsLayer = true
-        pill.layer?.backgroundColor = NSColor(white: 0.06, alpha: 0.88).cgColor
-        pill.layer?.cornerRadius = 18
-        pill.alphaValue = 0
-        hud.font = .systemFont(ofSize: 15, weight: .medium)
-        hud.textColor = .white
-        hud.lineBreakMode = .byTruncatingHead
-        pill.addSubview(hud)
-        root.addSubview(pill)
+        web.setValue(false, forKey: "drawsBackground")
+        web.navigationDelegate = self
+        window.contentView = web
+        let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let page = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("native/overlay.html")
+        if FileManager.default.fileExists(atPath: page.path) { web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        else { log("overlay: \(page.path) is missing, run npm run build:ui") }
         window.orderFrontRegardless()
     }
 
-    func setHud(_ text: String, state: String) {
-        let dot: String
-        switch state {
-        case "listening": dot = "●  "
-        case "fast": dot = "⚡ "
-        case "agent": dot = "◆  "
-        case "done": dot = "✓  "
-        case "error": dot = "✕  "
-        default: dot = ""
-        }
-        hud.stringValue = dot + text
-        hud.sizeToFit()
-        let w = min(max(hud.frame.width + 36, 180), screenFrame.width - 80)
-        let h: CGFloat = 40
-        pill.frame = NSRect(x: (screenFrame.width - w) / 2, y: 72, width: w, height: h)
-        hud.frame = NSRect(x: 18, y: (h - hud.frame.height) / 2, width: w - 36, height: hud.frame.height)
-        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.12; pill.animator().alphaValue = 1 }
-        hideHud?.cancel()
-        if state == "done" || state == "error" {
-            let item = DispatchWorkItem { [weak self] in
-                NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.25; self?.pill.animator().alphaValue = 0 }
-            }
-            hideHud = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: item)
-        }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loaded = true
+        for js in queue { web.evaluateJavaScript(js) }
+        queue.removeAll()
     }
 
-    // A labelled box around something on screen (Accessibility coordinates), fading after a few seconds.
+    private func call(_ fn: String, _ arg: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [arg], options: [.fragmentsAllowed]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let js = "window.blink && window.blink.\(fn)(...\(json))"
+        if loaded { web.evaluateJavaScript(js) } else { queue.append(js) }
+    }
+
+    func setHud(_ text: String, state: String) { call("hud", ["text": text, "state": state]) }
+    func level(_ v: Float) { if loaded { call("level", Double(v)) } }
+
+    // r in Accessibility coordinates (top-left origin, points), as the page uses.
     func highlight(_ r: CGRect, label: String, color: NSColor) {
-        guard let root = window.contentView?.layer else { return }
-        let box = CALayer()
-        box.frame = CGRect(x: r.minX - 4, y: screenFrame.height - r.maxY - 4, width: r.width + 8, height: r.height + 8)
-        box.borderColor = color.cgColor
-        box.borderWidth = 2.5
-        box.cornerRadius = 8
-        box.backgroundColor = color.withAlphaComponent(0.08).cgColor
-        if !label.isEmpty {
-            let tag = CATextLayer()
-            tag.string = " \(label) "
-            tag.fontSize = 13
-            tag.foregroundColor = NSColor.black.cgColor
-            tag.backgroundColor = color.cgColor
-            tag.cornerRadius = 4
-            tag.contentsScale = window.backingScaleFactor
-            let w = min(CGFloat(label.count) * 7.6 + 14, 420)
-            tag.frame = CGRect(x: 0, y: box.frame.height + 2, width: w, height: 19)
-            box.addSublayer(tag)
-        }
-        root.addSublayer(box)
-        let grow = CABasicAnimation(keyPath: "transform.scale")
-        grow.fromValue = 0.96; grow.toValue = 1; grow.duration = 0.18
-        grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
-        box.add(grow, forKey: "grow")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
-            CATransaction.begin(); CATransaction.setAnimationDuration(0.4)
-            CATransaction.setCompletionBlock { box.removeFromSuperlayer() }
-            box.opacity = 0
-            CATransaction.commit()
-        }
+        call("highlight", ["x": r.minX, "y": r.minY, "w": r.width, "h": r.height, "label": label])
     }
 
-    // x, y in Accessibility (top-left origin) screen coordinates.
     func ghost(_ name: String, x: CGFloat, y: CGFloat, color: NSColor, label: String) {
-        guard let root = window.contentView?.layer else { return }
-        let p = CGPoint(x: x, y: screenFrame.height - y)
-        let layer: CALayer
-        if let g = ghosts[name] { layer = g } else {
-            layer = CALayer()
-            layer.bounds = CGRect(x: 0, y: 0, width: 26, height: 26)
-            layer.cornerRadius = 13
-            layer.borderWidth = 3
-            layer.position = p
-            root.addSublayer(layer)
-            ghosts[name] = layer
-            let text = CATextLayer()
-            text.name = "label"
-            text.fontSize = 12
-            text.contentsScale = window.backingScaleFactor
-            text.frame = CGRect(x: 30, y: 4, width: 220, height: 18)
-            layer.addSublayer(text)
-        }
-        layer.borderColor = color.cgColor
-        layer.backgroundColor = color.withAlphaComponent(0.18).cgColor
-        if let t = layer.sublayers?.first(where: { $0.name == "label" }) as? CATextLayer {
-            t.string = label
-            t.foregroundColor = color.cgColor
-        }
-        let move = CABasicAnimation(keyPath: "position")
-        move.fromValue = layer.presentation()?.position ?? layer.position
-        move.toValue = p
-        move.duration = 0.18
-        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
-        layer.position = p
-        layer.add(move, forKey: "move")
-        let pulse = CABasicAnimation(keyPath: "transform.scale")
-        pulse.fromValue = 1.6; pulse.toValue = 1.0; pulse.duration = 0.25
-        pulse.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
-        layer.add(pulse, forKey: "pulse")
-        layer.opacity = 1
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1; fade.toValue = 0; fade.beginTime = CACurrentMediaTime() + 1.4; fade.duration = 0.4
-        fade.fillMode = .forwards; fade.isRemovedOnCompletion = false
-        layer.add(fade, forKey: "fade")
+        call("ghost", ["name": name, "x": x, "y": y, "label": label, "color": hex(color)])
+    }
+
+    private func hex(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB) ?? c
+        return String(format: "#%02x%02x%02x", Int(s.redComponent * 255), Int(s.greenComponent * 255), Int(s.blueComponent * 255))
     }
 }
 
@@ -293,12 +215,17 @@ final class Listener {
     }
 
     // Called on the audio queue for every chunk the microphone delivers.
+    var lastLevelSent: Double = 0
     func onAudio(_ sb: CMSampleBuffer, level: Float?) {
         lock.lock(); let r = request; let talking = pttActive; lock.unlock()
         r?.appendAudioSampleBuffer(sb)
         if talking {
             pttBuffers += 1
-            if let level { pttPeak = max(pttPeak, level) }
+            if let level {
+                pttPeak = max(pttPeak, level)
+                let now = nowMs()
+                if now - lastLevelSent > 60 { lastLevelSent = now; DispatchQueue.main.async { overlay.level(level) } } // the island's level bars
+            }
         }
     }
 

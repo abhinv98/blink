@@ -71,6 +71,7 @@ mic -> blinkd (Swift): speech, overlay, Accessibility actions
 - `src/agent.ts`: the Claude session and its tools. Each step starts running as soon as it's written, while Claude is still writing the next.
 - `src/main.ts`: routing, timings and the audit log.
 - `src/setup.ts`: the setup wizard.
+- `ui/`: what Blink draws on screen (the island at the top, ghost cursors, highlight boxes). A small React page using the Dynamic Island from [cult-ui](https://cult-ui.com), built into `native/overlay.html` with `npm run build:ui`.
 
 How the Claude path went from 10.7 s to under 2 s: [docs/latency.md](docs/latency.md). What I learned from watching Skydive used live: [docs/skydive-lessons.md](docs/skydive-lessons.md).
 
