@@ -1,14 +1,14 @@
 // Records the Blink demo: a clean screen, spoken commands (macOS voice, mixed into the video), Blink in its own
 // terminal, Chrome and Opera GX side by side. Everything hidden for the recording is put back at the end.
 //   node bench/demo-video.ts [script.txt]   (one spoken line per line; "?" after a line = Blink will ask something)
-import { execSync, spawn } from "node:child_process";
+import { execSync, execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, createWriteStream } from "node:fs";
 
 const OUT = "/tmp/blink-demo";
 const VOICE = process.env.DEMO_VOICE ?? "Aman (English (India))";
 const LOG = "logs/demo-video.jsonl";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const osa = (src: string, js = false) => execSync(`osascript ${js ? "-l JavaScript " : ""}-e ${JSON.stringify(src)}`).toString().trim();
+const osa = (src: string, js = false) => execFileSync("osascript", [...(js ? ["-l", "JavaScript"] : []), "-e", src]).toString().trim();
 const lines = readFileSync(process.argv[2] ?? "bench/demo-video.txt", "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
 
 rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
@@ -25,6 +25,7 @@ const voices = lines.map((raw, i) => {
 
 // 2. a clean screen: hide every app but Terminal, minimise every Terminal window but Blink's (ttys003)
 const hidden = osa(`tell application "System Events" to get name of every process whose visible is true and name is not "Terminal"`).split(", ").filter(Boolean);
+writeFileSync("/tmp/blink-demo-hidden.json", JSON.stringify(hidden)); // to undo by hand if this run dies
 osa(`tell application "System Events" to set visible of (every process whose visible is true and name is not "Terminal") to false`);
 try { execSync(`pkill -INT -f "node src/main.ts"`); } catch {}
 await sleep(1500);
@@ -35,7 +36,7 @@ T.activate(); "ok"`, true);
 // 3. Blink in its terminal, reading commands from a pipe
 execSync(`mkfifo ${OUT}/cmd`);
 osa(`const T = Application("Terminal"); T.windows().forEach((w) => w.tabs().forEach((t) => { if (t.tty() === "/dev/ttys003")
-  T.doScript("clear; cd ~/blink && BLINK_TILE_BOTTOM=268 BLINK_INPUT=${OUT}/cmd BLINK_LOG=${LOG} node src/main.ts --text 2>&1 | tee ${OUT}/blink.out", { in: t }); })); "ok"`, true);
+  T.doScript("clear; cd ~/blink && BLINK_TILE_BOTTOM=268 BLINK_TILE_SOLO=1 BLINK_INPUT=${OUT}/cmd BLINK_LOG=${LOG} node src/main.ts --text 2>&1 | tee ${OUT}/blink.out", { in: t }); })); "ok"`, true);
 const cmd = createWriteStream(`${OUT}/cmd`);
 for (let i = 0; i < 120 && !(existsSync(`${OUT}/blink.out`) && readFileSync(`${OUT}/blink.out`, "utf8").includes("Blink ready")); i++) await sleep(500);
 await sleep(1500);
@@ -71,8 +72,11 @@ const delays = voices.map((v, i) => `[${i + 1}:a]adelay=${v.at}|${v.at}[a${i}]`)
 execSync(`ffmpeg -loglevel error -y -i ${OUT}/screen.mp4 ${inputs.join(" ")} -filter_complex "${delays};${voices.map((_, i) => `[a${i}]`).join("")}amix=inputs=${voices.length}:normalize=0[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 128k ${OUT}/blink-demo.mp4`);
 cmd.end();
 try { execSync(`pkill -INT -f "BLINK_INPUT=${OUT}" ; pkill -INT -f "node src/main.ts --text"`); } catch {}
-osa(`tell application "System Events" to set visible of (every process whose name is in {${hidden.map((h) => JSON.stringify(h)).join(", ")}}) to true`);
+osa(`tell application "System Events"\nrepeat with n in {${hidden.map((h) => JSON.stringify(h)).join(", ")}}\ntry\nset visible of process (n as string) to true\nend try\nend repeat\nend tell`);
 osa(`const T = Application("Terminal"); T.windows().forEach((w) => { w.miniaturized = false }); "ok"`, true);
+for (const proc of ["Google Chrome", "Opera"]) { // the browsers' other windows were minimised for the recording
+  try { osa(`tell application "System Events" to tell process "${proc}" to set value of attribute "AXMinimized" of every window to false`); } catch {}
+}
 writeFileSync(`${OUT}/timeline.json`, JSON.stringify(voices.map(({ text, at, ms }) => ({ text, at, ms })), null, 1));
 console.log(`done -> ${OUT}/blink-demo.mp4`);
 process.exit(0);

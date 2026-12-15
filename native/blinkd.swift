@@ -782,6 +782,7 @@ func windowShot(_ app: NSRunningApplication, maxWidth: CGFloat = 1280, crop: CGR
 
 // One real cursor, several agents: every mouse gesture runs alone, start to finish.
 var hiddenForDesktop: [NSRunningApplication] = []
+var minimizedForDesktop: [AXUIElement] = []
 let mouseLock = NSLock()
 func mouseEvent(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
     let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
@@ -832,6 +833,11 @@ func tile(_ apps: [NSRunningApplication]) -> String? {
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
         AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
         AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &pos)!)
+        if ProcessInfo.processInfo.environment["BLINK_TILE_SOLO"] == "1" { // keep only the tiled window of each app
+            for other in (axAttr(el, kAXWindowsAttribute) as? [AXUIElement]) ?? [] where !CFEqual(other, w) {
+                AXUIElementSetAttributeValue(other, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            }
+        }
     }
     return nil
 }
@@ -1054,9 +1060,16 @@ func handle(_ msg: [String: Any]) {
                 let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != getpid() }
                 hiddenForDesktop = apps
                 for a in apps { a.hide() }
+                if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                    minimizedForDesktop = ((axAttr(AXUIElementCreateApplication(finder.processIdentifier), kAXWindowsAttribute) as? [AXUIElement]) ?? [])
+                        .filter { axString($0, kAXSubroleAttribute) == "AXStandardWindow" }
+                    for win in minimizedForDesktop { AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanTrue) }
+                }
                 reply(["hid": apps.compactMap { $0.localizedName }])
             } else {
                 for a in hiddenForDesktop { a.unhide() }
+                for win in minimizedForDesktop { AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse) }
+                minimizedForDesktop = []
                 reply(["restored": hiddenForDesktop.compactMap { $0.localizedName }])
                 hiddenForDesktop = []
             }

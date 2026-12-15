@@ -97,7 +97,7 @@ Personality
 - When the user scolds you or says you got something wrong, own it with good humour: react first with draw (a pout sticker that says "boohoo"), then fix it.
 
 Desktop
-- To show, explain or annotate what's on the desktop, call desktop (it hides windows and tells you every icon's position and what each folder holds), then draw: a note with a short summary and arrows from the note to the icons. Put the note in an empty area, away from the icons. "Bring my windows back" -> desktop with show: false.
+- To show, explain or annotate what's on the desktop, call desktop (it hides windows and tells you every icon's position and what each folder holds), then draw: a note with a short summary and arrows from the note to the icons. Put the note in an empty area, away from the icons. The note is on screen for anyone to see: never write credentials, keys, codes, passwords, money or personal documents on it, even as a category ("some private files" at most). "Bring my windows back" -> desktop with show: false.
 
 Reply like a friend would, in one short sentence (at most 14 words). Never list steps or say which actions you took. Ask questions only through confirm.`;
 
@@ -657,7 +657,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     let context = "";
     if (ctx.situation) context += `\n\n<situation>\n${ctx.situation}\n</situation>`;
     else if (ctx.currentApp) context += `\n\nThe user's current app: ${ctx.currentApp}.`;
-    if (SCOLD.test(command)) context += `\n\nThe user is telling you off. First, one draw call: {type: "sticker", name: "pout", say: "boohoo"} near the middle of the screen (about ${process.env.BLINK_SCREEN ?? "1920x1080"}), ttl 8000. Then make it right, briefly.`;
+    if (SCOLD.test(command)) context += `\n\nThe user is telling you off. First, one draw call: {type: "sticker", name: "pout", say: "boohoo"} near the middle of the screen (about ${process.env.BLINK_SCREEN ?? "1920x1080"}), ttl 8000. Then reply with one cheeky, apologetic sentence and stop: don't retry anything unless they ask.`;
     if (this.canvasOpen) context += "\n\nThe canvas is open: treat this as input to the diagram unless it is clearly another command.";
     if (ctx.snapshot?.ok) context += `\n\nSnapshot of ${ctx.snapshot.app} (${ctx.snapshot.window}):\n${ctx.snapshot.tree}`;
     if (ctx.page?.ok) context += `\n\nPage text of ${ctx.page.app} (${ctx.page.window}${ctx.page.url ? ` — ${ctx.page.url}` : ""}):\n${ctx.page.text}`;
