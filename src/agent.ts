@@ -203,6 +203,7 @@ export class Agent {
   app?: string; // a helper works only in this app
   shots = new Map<string, { x: number; y: number; scale: number; w: number; h: number; wx: number; wy: number }>(); // wx, wy: the window's origin // the last look at each app: image pixels -> screen points
   helpers = new Map<string, { agent: Agent; ready: Promise<number> }>();
+  askedProfile = false; // this command already asked which Chrome profile
   constructor(native: Native, focus: Focus, opts: { name?: string; app?: string } = {}) {
     this.native = native; this.focus = focus; this.name = opts.name ?? "blink"; this.app = opts.app;
   }
@@ -278,6 +279,12 @@ export class Agent {
       this.stats.steps++;
       console.log(`   [dry] ${s.action} ${JSON.stringify({ ...s, action: undefined }).slice(0, 140)}`);
       return { id: 0, ok: true, ms: 0, dry: true };
+    }
+    // Chrome with several profiles and none named: the user is asked which, every time (never a guess)
+    if (s.action === "open_app" && /chrome/i.test(s.name ?? "") && !s.profile && !this.askedProfile) {
+      const profiles = chromeProfiles();
+      const named = profiles.some((p) => p.name.length > 2 && this.command.toLowerCase().includes(p.name.toLowerCase())) || /\bprofile \d+\b/i.test(this.command);
+      if (profiles.length > 1 && !named) return { id: 0, ok: false, ms: 0, error: `Ask which Chrome profile first: confirm with options from ${profiles.slice(0, 4).map((p) => p.name).join(", ")}, then open_app with that profile's dir.` };
     }
     const fence = fenced(s.action === "applescript" ? s.source : s.action === "open_app" ? s.name : s.app, this.command);
     if (fence) return { id: 0, ok: false, ms: 0, error: fence };
@@ -409,6 +416,7 @@ export class Agent {
           if (!this.askUser) return text({ answer: "no answer (confirmation unavailable); do not proceed" });
           const asked = performance.now();
           const answer = await this.askUser(question, options);
+          if (/profile/i.test(question)) this.askedProfile = true;
           this.stats.waitedForUserMs += performance.now() - asked; // your thinking time is not Blink's latency
           return text({ answer });
         }),
@@ -654,10 +662,11 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     this.sentAt = performance.now();
     this.stats = newStats();
     this.command = command;
+    this.askedProfile = false;
     let context = "";
     if (ctx.situation) context += `\n\n<situation>\n${ctx.situation}\n</situation>`;
     else if (ctx.currentApp) context += `\n\nThe user's current app: ${ctx.currentApp}.`;
-    if (SCOLD.test(command)) context += `\n\nThe user is telling you off. First, one draw call: {type: "sticker", name: "pout", say: "boohoo"} near the middle of the screen (about ${process.env.BLINK_SCREEN ?? "1920x1080"}), ttl 8000. Then reply with one cheeky, apologetic sentence and stop: don't retry anything unless they ask.`;
+    if (SCOLD.test(command)) context += "\n\nThe user is telling you off, and a pouting face saying \"boohoo\" is already on screen. Reply with one cheeky, apologetic sentence and stop: don't draw, and don't retry anything unless they ask.";
     if (this.canvasOpen) context += "\n\nThe canvas is open: treat this as input to the diagram unless it is clearly another command.";
     if (ctx.snapshot?.ok) context += `\n\nSnapshot of ${ctx.snapshot.app} (${ctx.snapshot.window}):\n${ctx.snapshot.tree}`;
     if (ctx.page?.ok) context += `\n\nPage text of ${ctx.page.app} (${ctx.page.window}${ctx.page.url ? ` — ${ctx.page.url}` : ""}):\n${ctx.page.text}`;

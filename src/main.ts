@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
 import { fastPlan, normalize } from "./fastpath.ts";
-import { Agent, type Trace, needsSmart, CANVAS_HTML } from "./agent.ts";
+import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD } from "./agent.ts";
 import { Focus } from "./focus.ts";
 
 const args = new Set(process.argv.slice(2));
@@ -223,6 +223,10 @@ async function run(h: Heard) {
     native.hud(`No fast match: ${h.text}`, "error");
     writeAudit({ ...base, path: "none", ok: false, error: "no fast match and Claude is off", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
     return;
+  }
+  if (SCOLD.test(h.text)) { // the pout goes up the moment you finish, no model in the way
+    const [w, ht] = (process.env.BLINK_SCREEN ?? "1920x1080").split("x").map(Number);
+    void native.call("draw", { ttl: 8000, items: [{ type: "sticker", name: "pout", say: "boohoo", x: Math.round(w / 2 - 230), y: Math.round(ht / 2 - 160), size: 230 }] });
   }
   native.hud(h.text, "command");
   agent.prewarmFor(h.text); // helpers start now, while the main agent is still planning

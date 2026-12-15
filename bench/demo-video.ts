@@ -50,7 +50,9 @@ await sleep(2500);
 
 const audits = () => existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").filter(Boolean).length : 0;
 const questions = () => (readFileSync(`${OUT}/blink.out`, "utf8").match(/^\? /gm) ?? []).length;
+let skipNext = false;
 for (const v of voices) {
+  if (skipNext) { skipNext = false; console.log(`skipped "${v.text}" (nothing was asked)`); continue; }
   const a0 = audits(), q0 = questions();
   v.at = Date.now() - t0;
   spawn("afplay", [v.file]);
@@ -59,6 +61,7 @@ for (const v of voices) {
   const deadline = Date.now() + 6 * 60_000;
   while (Date.now() < deadline) {
     await sleep(500);
+    if (v.asks && audits() > a0) { skipNext = true; break; } // it finished without asking: drop the answer line
     if (v.asks ? questions() > q0 : audits() > a0) break;
   }
   await sleep(v.asks ? 1500 : /desktop/i.test(v.text) ? 16000 : 3500); // let the answer, or the drawing, be seen
