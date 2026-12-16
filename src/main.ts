@@ -19,7 +19,9 @@ import path from "node:path";
 
 const args = new Set(process.argv.slice(2));
 const VOICE = !args.has("--text");
-const USE_AGENT = !args.has("--no-agent");
+// Without an API key, voice runs the instant commands and the Claude app (connected by setup) does the thinking.
+const HAS_KEY = !!process.env.ANTHROPIC_API_KEY;
+const USE_AGENT = !args.has("--no-agent") && HAS_KEY;
 const SILENCE_MS = Number(process.env.BLINK_SILENCE_MS ?? 550);
 const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
 // ptt: hold the push-to-talk key (Right Option by default) while you talk (exact, never hears what isn't for it). wake: always listening, acts only on "Blink, …".
@@ -68,6 +70,8 @@ if (USE_AGENT) {
   const warmMs = await agent.warm();
   console.log(dim(`Claude session warm in ${sec(warmMs)}`));
 }
+
+if (!HAS_KEY && !args.has("--no-agent")) console.log("No API key: by voice Blink runs its instant commands (tabs, apps, links, find, zoom, scroll, windows). For anything that needs thinking, ask in the Claude app, which uses Blink's tools. Add a key any time with npm run setup.");
 
 { const room = resources(); if (lowOnRoom(room)) console.log(`⚠ The Mac is short on room: ${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free. Blink will reuse windows and won't start parallel helpers until there's more.`); }
 
@@ -288,7 +292,7 @@ async function run(h: Heard) {
   }
 
   if (!agent) {
-    native.hud(`No fast match: ${h.text}`, "error");
+    native.hud(HAS_KEY ? `No fast match: ${h.text}` : "That one needs Claude: ask in the Claude app, or add an API key with npm run setup", "error");
     writeAudit({ ...base, path: "none", ok: false, error: "no fast match and Claude is off", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
     return;
   }
