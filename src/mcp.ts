@@ -13,6 +13,10 @@ console.log = (...a: unknown[]) => console.error(...a); // stdout belongs to the
 
 const native = new Native();
 const ready = await native.ready;
+if (ready.actionPolicy !== 1) {
+  native.close();
+  throw new Error("Outdated blinkd. Run npm run build:native and restart Blink.");
+}
 if (!ready.accessibility) console.error("blink: Accessibility permission is missing for Claude. Allow it in System Settings → Privacy & Security → Accessibility.");
 void native.call("prime");
 { const scr = await native.call("screen"); if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`; }
@@ -27,7 +31,7 @@ const server = createSdkMcpServer({
   instructions: [
     "Blink controls this Mac through Accessibility: it reads windows as text and presses things by name, which is faster and uses far fewer tokens than screenshots.",
     "Prefer snapshot, read_page, find_text, switch_tab and do. Use look, click, drag and handwrite only when a window has no accessibility tree (games, canvases).",
-    "Ask the user in the chat before sending, deleting, buying or quitting anything. Never type into a terminal.",
+    "If Blink blocks an action, stop. Leave sends, deletions, payments and other confirmations to the user. Never type into a terminal.",
   ].join(" "),
   tools,
 });

@@ -3,6 +3,7 @@
 //   node src/report.ts --watch    live dashboard that redraws after every request
 //   node src/report.ts --session last   only the latest session
 import { readFileSync, existsSync, writeFileSync, watchFile } from "node:fs";
+import type { Step } from "./trace.ts";
 import { normalize } from "./fastpath.ts";
 
 const LOG = "logs/audit.jsonl";
@@ -10,7 +11,6 @@ const args = process.argv.slice(2);
 const WATCH = args.includes("--watch");
 const ONLY_LAST = args.includes("--session") && args[args.indexOf("--session") + 1] === "last";
 
-type Step = { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed?: boolean };
 type Row = {
   session: string; ts: string; input: string; text: string; path: string; ok: boolean; result?: string; error?: string;
   frontApp?: string; namedApp?: string; costUsd?: number; speech?: { spokeMs: number; endpointMs: number };
@@ -50,7 +50,7 @@ function improvements(rows: Row[]): string[] {
   const reads = claude.filter((r) => r.looks?.some((l) => l.tool === "read_page"));
   if (reads.length) out.push(`Page reads (${reads.length}): median read ${ms(q(reads.flatMap((r) => r.looks!.filter((l) => l.tool === "read_page").map((l) => l.ms)), 0.5))}. Each read costs a model round trip; pre-reading the page when the command says "find"/"what" would save one.`);
 
-  const failures = rows.flatMap((r) => r.steps.filter((s) => !s.ok).map((s) => ({ r, s })));
+  const failures = rows.flatMap((r) => r.steps.filter((s) => !s.ok && s.safety !== "blocked").map((s) => ({ r, s })));
   if (failures.length) {
     const groups = new Map<string, number>();
     for (const { s } of failures) groups.set(`${s.action}: ${s.error}`, (groups.get(`${s.action}: ${s.error}`) ?? 0) + 1);
@@ -82,7 +82,7 @@ function improvements(rows: Row[]): string[] {
   const slowTtft = claude.filter((r) => (r.t.ttftMs ?? 0) > 1000);
   if (slowTtft.length) out.push(`Slow first token (${slowTtft.length}): over 1 s before Claude started. Check the network, or a cold session after a restart.`);
 
-  const failed = rows.filter((r) => !r.ok);
+  const failed = rows.filter((r) => !r.ok && !r.steps.some(s => s.safety === "blocked"));
   if (failed.length) out.push(`Failed requests (${failed.length}):\n` + failed.slice(-5).map((r) => `    "${r.text}" → ${r.error ?? r.result}`).join("\n"));
   return out.length ? out : ["Nothing flagged yet. Run more varied commands."];
 }
@@ -103,6 +103,21 @@ function render(rows: Row[]): string {
       `${lpad(snapMs ? `${snapMs}ms` : r.path === "claude" ? "miss" : "–", 7)}${lpad(ms(r.t.ttftMs), 7)}${lpad(String(r.calls?.length ?? r.modelCalls ?? "–"), 6)}${lpad(String(r.steps.length), 6)}` +
       `${lpad(ms(r.t.firstActionMs), 8)}${lpad(r.costUsd !== undefined ? `$${r.costUsd.toFixed(4)}` : "–", 8)}  ${r.ok && r.steps.every((s) => s.ok) ? "✓" : "✕"}`);
   });
+
+  const routes = new Map<string, { steps: number; first: number; blocked: number }>();
+  for (const row of rows) {
+    const first = row.steps.find(s => !s.ok && s.safety !== "blocked");
+    for (const step of row.steps) {
+      const route = step.route ?? (row.path === "fast" ? "deterministic" : "unknown");
+      const count = routes.get(route) ?? { steps: 0, first: 0, blocked: 0 };
+      count.steps++;
+      if (step === first) count.first++;
+      if (step.safety === "blocked") count.blocked++;
+      routes.set(route, count);
+    }
+  }
+  L.push("", "By execution route");
+  for (const [route, count] of routes) L.push(`  ${route} · ${count.steps} steps · ${count.first} first execution failures · ${count.blocked} safety stops`);
 
   L.push("", "By path");
   for (const path of ["fast", "claude", "none", "ignored"]) {

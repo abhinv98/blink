@@ -3,6 +3,7 @@
 // sequence of steps per model call, so a command usually costs one round trip instead of one per click.
 import { query, tool, createSdkMcpServer, type SDKUserMessage, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { modelRoute, type Step as AuditStep } from "./trace.ts";
 import type { Native, Reply } from "./native.ts";
 import type { Focus } from "./focus.ts";
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
@@ -59,11 +60,11 @@ export function chromeProfiles(): { dir: string; name: string; email: string }[]
 
 export type Context = { snapshot?: Reply; page?: Reply; currentApp?: string; situation?: string; desktop?: string };
 
-export type StepTrace = { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed: boolean };
+export type StepTrace = AuditStep;
 export type Trace = { calls: { at: number; ttft?: number; end?: number }[]; steps: StepTrace[]; looks: { tool: string; app: string; at: number; ms: number; chars?: number }[] };
 export type TurnStats = {
   ttftMs?: number; firstActionAt?: number; actionsDoneAt?: number; modelCalls: number; steps: number;
-  apiMs?: number; result?: string; costUsd?: number; ok: boolean; trace: Trace; waitedForUserMs: number;
+  apiMs?: number; result?: string; costUsd?: number; ok: boolean; blocked?: string; trace: Trace; waitedForUserMs: number;
   helpers?: { app: string; model: string; ms: number; costUsd: number; looks: number; steps: number; ok: boolean }[]; // parallel helpers, their share included in costUsd
 };
 const newStats = (): TurnStats => ({ modelCalls: 0, steps: 0, ok: true, waitedForUserMs: 0, trace: { calls: [], steps: [], looks: [] } });
@@ -89,7 +90,7 @@ Act fast
 - Steps with app act on that app in the background without moving the cursor.
 
 Be careful
-- Before anything irreversible or outward-facing (sending a message or email, deleting, submitting, buying, posting, quitting apps, closing work that may be unsaved) call confirm with a one-line question, and continue only on yes. Writing a draft needs no confirm; pressing Send does.
+- Leave payments and purchases to the user. Use labeled controls for sends, submissions and deletions. Blink asks at execution for recognized actions. Before other irreversible or outward-facing actions, call confirm with a one-line question and continue only on yes. If an action is blocked, stop. Never retry through another tool or script.
 - Never touch private apps (messages, passwords, network tools) unless named, and never act on the terminal running Blink.
 
 Canvas
@@ -326,10 +327,20 @@ export class Agent {
   mark(what: string) { if (this.debug && !this.warming) console.log(`   +${Math.round(performance.now() - this.sentAt)}ms ${what}`); }
 
   private async step(s: z.infer<typeof Step>, streamed = false): Promise<Reply> {
-    const at = performance.now();
-    const r = await this.runStep(s);
-    this.stats.trace.steps.push({ action: s.action, target: String(s.ref ?? s.combo ?? s.name ?? s.url ?? s.app ?? (s.text ?? s.source ?? "").slice(0, 60)),
-      at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error, streamed });
+    const target = String(s.ref ?? s.combo ?? s.name ?? s.url ?? s.app ?? "");
+    return this.traced(s.action, target, () => this.runStep(s), streamed);
+  }
+
+  private async traced(action: string, target: string, run: () => Promise<Reply>, streamed = false): Promise<Reply> {
+    const stats = this.stats;
+    if (stats.blocked && this.busy) return { id: 0, ok: false, ms: 0, safety: "blocked", error: stats.blocked };
+    const at = performance.now(), start = this.sentAt, route = modelRoute(this.model);
+    const r = await run();
+    const waitMs = r.waitMs ?? 0;
+    stats.waitedForUserMs += waitMs;
+    if (r.safety === "blocked") stats.blocked = r.error ?? "Action blocked";
+    stats.trace.steps.push({ action, target, route, safety: r.safety, waitMs: r.waitMs,
+      at: Math.round(at - start), ms: Math.max(0, Math.round(performance.now() - at) - waitMs), ok: r.ok, error: r.error, streamed });
     return r;
   }
 
@@ -360,6 +371,10 @@ export class Agent {
       case "open_app": this.native.hud(this.label(`Open ${s.name}${s.profile ? ` (${s.profile})` : ""}`), "agent"); return this.native.call("open_app", { name: s.name, profile: s.profile, profileName: s.profile ? chromeProfiles().find((p) => p.dir === s.profile)?.name : undefined, ...tag });
       case "open_url": this.native.hud(this.label(`Open ${s.url}`), "agent"); return this.native.call("open_url", { url: s.url, app: s.app, ...tag });
       case "applescript":
+        // Raw UI scripts cannot be bound to the verified accessibility target.
+        if (/\b(keystroke|key code|click|send|delete|submit|purchase|pay|quit)\b|AX(Press|Confirm)/i.test(s.source ?? "")) {
+          return { id: 0, ok: false, ms: 0, safety: "blocked", error: "Scripted actions need a verifiable control. Stop." };
+        }
         if (/do shell script/i.test(s.source ?? "") && process.env.BLINK_ALLOW_SHELL !== "1") return { id: 0, ok: false, ms: 0, error: "shell commands are disabled" };
         this.native.hud(this.label("Running script"), "agent");
         return this.native.call("applescript", { source: s.source ?? "", ...tag });
@@ -379,7 +394,7 @@ export class Agent {
       const prev = sp.chain;
       sp.chain = prev.then(async (r) => {
         if (r && !r.ok) return r; // stop after a failure, like the tool does
-        if (sp.steps.length > 1 && r) await new Promise((res) => setTimeout(res, 25));
+        if (i > 0 && r) await new Promise((res) => setTimeout(res, 25));
         return this.step(parsed.data, true);
       });
       sp.results.push(sp.chain);
@@ -434,7 +449,7 @@ export class Agent {
             const r = i < reuse ? ((await sp!.results[i]) ?? { id: 0, ok: false, ms: 0, error: "skipped" }) : await this.step(s);
             results.push(r.ok ? { action: s.action, ok: true, ...(r.result ? { result: r.result } : {}) } : { action: s.action, ok: false, error: r.error });
             if (!r.ok) break;
-            if (steps.length > 1 && i >= reuse) await new Promise((r) => setTimeout(r, 25)); // let the app catch up between clicks
+            if (i + 1 < steps.length && i >= reuse) await new Promise((r) => setTimeout(r, 25)); // let the app catch up between clicks
           }
           const allOk = results.every((r) => (r as { ok: boolean }).ok);
           if (done && allOk && !this.stats.actionsDoneAt) { this.stats.actionsDoneAt = performance.now(); this.onActionsDone(this.stats); }
@@ -464,9 +479,9 @@ export class Agent {
         }, { annotations: { readOnlyHint: true } }),
       tool("highlight", "Draw labelled boxes on screen around things you found or want to point at, by [ref] from a snapshot. Use it when the user asks to find, show or point at something.",
         { items: z.array(z.object({ ref: z.string(), label: z.string().optional() })).min(1) },
-        async ({ items }) => { this.mark(`highlight ${items.length}`); return text(await this.native.call("highlight", { items })); }),
+        async ({ items }) => { this.mark(`highlight ${items.length}`); return text(await this.traced("highlight", "", () => this.native.call("highlight", { items }))); }),
       tool("switch_tab", "Switch to an already-open browser tab whose title matches the words given.", { query: z.string(), app },
-        async (a) => { this.mark(`switch_tab ${a.query}`); return text(await this.native.call("switch_tab", { ...a, agent: "claude" })); }),
+        async (a) => { this.mark(`switch_tab ${a.query}`); return text(await this.traced("switch_tab", a.query, () => this.native.call("switch_tab", { ...a, agent: "claude" }))); }),
       tool("find_text", "Find text anywhere in an app's front window (e.g. a sender, a button label, a word in a chat or page), scroll the first match into view if needed, and draw a box around every match on screen. Returns the matches.",
         { query: z.string(), app, label: z.string().optional().describe("short label shown on the boxes") },
         async (a) => {
@@ -474,7 +489,7 @@ export class Agent {
           if (fence) return text({ ok: false, error: fence });
           this.mark(`find_text ${a.query}`);
           const at = performance.now();
-          const r = await this.native.call("find_text", { app: a.app, query: a.query, label: a.label ?? a.query, highlight: true, max: 25 });
+          const r = await this.traced("find_text", a.app ?? "", () => this.native.call("find_text", { app: a.app, query: a.query, label: a.label ?? a.query, highlight: true, max: 25 }));
           this.stats.trace.looks.push({ tool: "find_text", app: String(r.app ?? a.app ?? ""), at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at) });
           return text(r);
         }),
@@ -505,11 +520,11 @@ export class Agent {
           this.mark("canvas");
           this.native.hud(a.title ? `Canvas: ${a.title}` : "Updating canvas", "agent");
           if (DRY) { console.log(`   [dry] canvas ${a.title ?? ""}\n${a.mermaid ?? ""}\n   notes: ${(a.notes ?? []).join(" | ")}`); this.canvasOpen = true; return text({ ok: true }); }
-          const r = await this.native.call("canvas", { action: "render", html: CANVAS_HTML, data: { ...a, status: `updated ${new Date().toLocaleTimeString()}` } }, 10000);
+          const r = await this.traced("canvas", "render", () => this.native.call("canvas", { action: "render", html: CANVAS_HTML, data: { ...a, status: `updated ${new Date().toLocaleTimeString()}` } }, 10000));
           if (r.ok) { this.canvasOpen = true; if (!this.stats.actionsDoneAt) { this.stats.actionsDoneAt = performance.now(); this.onActionsDone(this.stats); } }
           return text(r.ok ? { ok: true } : { ok: false, error: r.error });
         }),
-      tool("canvas_hide", "Hide the canvas.", {}, async () => { this.canvasOpen = false; return text(await this.native.call("canvas", { action: "hide" })); }),
+      tool("canvas_hide", "Hide the canvas.", {}, async () => { this.canvasOpen = false; return text(await this.traced("canvas", "hide", () => this.native.call("canvas", { action: "hide" }))); }),
       tool("apps", "List running apps.", {}, async () => text(await this.native.call("apps")), { annotations: { readOnlyHint: true } }),
       tool("look", "See an app's front window as an image. Coordinates you then give click, drag, handwrite and draw (with app) are pixels in the latest image. region [x,y,w,h] (pixels of the last look) shows that part enlarged, for small or distorted text.",
         { app: z.string(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional() },
@@ -523,7 +538,13 @@ export class Agent {
           if (!this.stats.firstActionAt) this.stats.firstActionAt = performance.now();
           this.stats.steps++;
           this.native.hud(this.label(what ? `Click ${what}` : "Click"), "agent");
-          const r = await this.native.call("mouse", { action: double ? "double" : "click", points: pts.map((p) => [p![0], p![1], 0]), x: pts[0]![0], y: pts[0]![1], type, enter, app, agent: this.name, label: what ?? "" });
+          const r = await this.traced("click", app, () => this.native.call("mouse", { action: double ? "double" : "click", points: pts.map((p) => [p![0], p![1], 0]), x: pts[0]![0], y: pts[0]![1], type, app, agent: this.name, label: what ?? "" }));
+          if (r.ok && enter) {
+            // Let focus settle. Only the key may be retried after confirmation.
+            await new Promise(resolve => setTimeout(resolve, 60));
+            const key = await this.traced("key", "return", () => this.native.call("key", { combo: "return", app: r.pid ?? app, agent: this.name }));
+            if (!key.ok) return text(key);
+          }
           return r.ok ? this.lookAfter(app, enter ? 700 : 350) : text(r);
         }),
       tool("drag", "Drag from one point to another in the last look at this app (image pixels): sliders, moving tiles, drag-and-drop.",
@@ -534,7 +555,7 @@ export class Agent {
           if (DRY) return text({ ok: true, dry: true });
           this.stats.steps++;
           this.native.hud(this.label("Drag"), "agent");
-          const r = await this.native.call("mouse", { action: "drag", x: a[0], y: a[1], to: b, app, agent: this.name, label: "drag" });
+          const r = await this.traced("drag", app, () => this.native.call("mouse", { action: "drag", x: a[0], y: a[1], to: b, app, agent: this.name, label: "drag" }));
           return r.ok ? this.lookAfter(app, 350) : text(r);
         }),
       tool("handwrite", "Write text by hand with the mouse, like a person with a pen, inside a box in the last look at this app (image pixels): handwriting and drawing captchas, signature pads.",
@@ -550,11 +571,14 @@ export class Agent {
           if (DRY) return text({ ok: true, dry: true, strokes: strokes.length });
           this.stats.steps++;
           this.native.hud(this.label(`Writing “${words}”`), "agent");
-          for (const st of strokes) {
-            const r = await this.native.call("mouse", { action: "stroke", points: st, app, agent: this.name, label: "writing" }, 20000);
-            if (!r.ok) return text(r);
-          }
-          return this.lookAfter(app, 300);
+          const result = await this.traced("handwrite", app, async () => {
+            for (const st of strokes) {
+              const r = await this.native.call("mouse", { action: "stroke", points: st, app, agent: this.name, label: "writing" }, 20000);
+              if (!r.ok) return r;
+            }
+            return { id: 0, ok: true, ms: 0 };
+          });
+          return result.ok ? this.lookAfter(app, 300) : text(result);
         }),
       tool("draw", `Draw on top of the whole screen, no canvas: hand-drawn lines and shapes, arrows, rings around things, notes and speech bubbles. Coordinates are screen points (the screen is about ${process.env.BLINK_SCREEN ?? "1920x1080"}), or pixels of the last look when app is given.
 Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech bubble text}; note {x,y,w?,title?,text} (paper note, written by hand); arrow {from:[x,y], to:[x,y], bend?}; ring {x,y,w,h} (circles something); bubble {x,y,text,tail?:[x,y]}; write {x,y,w?,text,size?} (handwriting); path {d: SVG path in a local box, x, y, scale?, color?, fill?}. They are drawn in order, like someone sketching.`,
@@ -582,27 +606,28 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           }
           if (!this.stats.firstActionAt) this.stats.firstActionAt = performance.now();
           this.native.hud(this.label("Drawing"), "agent");
-          return text(await this.native.call("draw", { items: marks, ttl, clear }));
+          return text(await this.traced("draw", app ?? "", () => this.native.call("draw", { items: marks, ttl, clear })));
         }),
       tool("tile", "Put apps' front windows side by side, left to right in the order given (opens them first if needed).",
         { apps: z.array(z.string()).min(2).max(3) },
         async ({ apps }) => {
           for (const a of apps) { const ask = this.profileQuestion(a); if (ask) return text({ ok: false, error: ask }); }
           if (DRY) return text({ ok: true, dry: true });
-          for (const a of apps) await this.native.call("open_app", { name: a });
+          for (const a of apps) await this.traced("open_app", a, () => this.native.call("open_app", { name: a }));
           await new Promise((r) => setTimeout(r, 500));
-          return text(await this.native.call("tile", { apps }));
+          return text(await this.traced("tile", apps.join(" | "), () => this.native.call("tile", { apps })));
         }),
       tool("desktop", "show: true hides every window so the desktop shows, and returns each desktop icon's name, centre on screen and, for folders, what's inside (counts, kinds, a few names). show: false brings the windows back.",
         { show: z.boolean() },
         async ({ show }) => {
           if (DRY) return text({ ok: true, dry: true });
-          if (!show) return text(await this.native.call("show_desktop", { on: false }));
+          if (!show) return text(await this.traced("show_desktop", "off", () => this.native.call("show_desktop", { on: false })));
           return text(await this.scanDesktop());
         }),
       ...(this.app ? [] : [tool("parallel", "Do two or three tasks at the same time, each in its own app (e.g. Google Chrome and Opera GX) by its own helper. Opens each url, puts the windows side by side so the user can watch, and waits for all of them. Write each task as a full instruction to the helper.",
         { tasks: z.array(z.object({ app: z.string(), url: z.string().optional(), task: z.string() })).min(2).max(3) },
         async ({ tasks }) => {
+          if (this.stats.blocked) return text({ ok: false, error: this.stats.blocked });
           const room = resources();
           if (lowOnRoom(room)) return text({ ok: false, error: `The Mac is short on room (${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free). Don't start helpers or open windows: tell the user, and suggest closing tabs or apps first.` });
           this.native.hud(`Splitting into ${tasks.length} helpers`, "agent");
@@ -617,6 +642,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             const hard = /\b(game|games|puzzle|play|level|levels|chess|sudoku|tic.?tac|crossword)\b/i.test(t.task); // reasoning about pictures: the stronger model
             const began = performance.now();
             const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. ${t.url ? `${t.url} is already open in ${t.app}'s front window, side by side with the other helper's window: don't open it again. ` : ""}Work only in ${t.app}; pass app: "${t.app}" to every tool. Start with look. Be quick: act on what you see, batch clicks, and stop after about 3 minutes if it's a game. Another helper works in the other window at the same time: never touch it.)`, { currentApp: t.app }, hard);
+            const shift = Math.round(helpers[i].agent.sentAt - this.sentAt);
+            this.stats.trace.steps.push(...st.trace.steps.map(s => ({ ...s, at: s.at + shift })));
+            this.stats.waitedForUserMs += st.waitedForUserMs;
+            if (st.blocked) this.stats.blocked = st.blocked;
             (this.stats.helpers ??= []).push({ app: t.app, model: helpers[i].agent.model, ms: Math.round(performance.now() - began), costUsd: st.costUsd ?? 0,
               looks: st.trace.looks.length, steps: st.steps, ok: st.ok });
             this.helper(t.app); // restarts its idle clock now that it's done
@@ -738,8 +767,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           const total = m.total_cost_usd ?? 0;
           this.stats.costUsd = (total >= this.costSoFar ? total - this.costSoFar : total) + (this.stats.helpers ?? []).reduce((a, h) => a + h.costUsd, 0);
           this.costSoFar = total;
-          this.stats.ok = m.subtype === "success";
-          this.stats.result = m.subtype === "success" ? m.result : m.subtype;
+          this.stats.ok = m.subtype === "success" && !this.stats.blocked;
+          this.stats.result = this.stats.blocked ?? (m.subtype === "success" ? m.result : m.subtype);
           this.busy = false;
           this.finishTurn?.(this.stats);
           this.finishTurn = null;
@@ -766,7 +795,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
       await Promise.race([this.current, new Promise((r) => setTimeout(r, 3000))]);
     }
     const want = smart ? SMART_MODEL : FAST_MODEL;
-    if (want !== this.model && !this.warming) { await this.q.setModel(want).catch(() => {}); this.model = want; }
+    if (want !== this.model && !this.warming) {
+      try { await this.q.setModel(want); this.model = want; }
+      catch { this.mark("model change failed; keeping current route"); }
+    }
     this.busy = true;
     this.sentAt = performance.now();
     this.stats = newStats();

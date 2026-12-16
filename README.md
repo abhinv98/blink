@@ -19,7 +19,7 @@ It's my answer to OpenAI's Skydive, built the other way round. Skydive streams y
 - An island at the top of the screen shows what it heard and its answer. It draws on the screen in ink: boxes around what it finds, arrows, notes written by hand, speech bubbles.
 - A sketched tour the first time it starts. Say "pause", "resume" or "stop" at any point; "show me the tutorial" plays it again.
 - Works with the Claude app for Mac. If it's installed, setup can add Blink's tools to it: you give Claude a task, it runs on your Claude plan, and Blink does it on screen by reading windows as text, so it uses less of your limits than screenshots would.
-- Asks before anything that matters (sending, deleting, buying, quitting), and you answer by voice. Asks which Chrome profile to use when you have several.
+- Asks before recognized sends, deletions and quits. Detected payments stay manual. Asks which Chrome profile to use when you have several.
 - Never types into a terminal, won't open private apps (Messages, password managers) unless you name them, and refuses mouse and keyboard while the screen is locked.
 - Light on the Mac: reuses open tabs and windows, closes idle helpers, starts fresh conversations instead of resending old ones, and backs off when memory or disk runs low.
 - Logs every request with a timing breakdown; `npm run watch` shows a live dashboard.
@@ -85,17 +85,27 @@ mic -> blinkd (Swift): speech, overlay, Accessibility, mouse
 - `ui/`: what Blink draws (the island, ink sketches, highlight boxes). A small React page using the Dynamic Island and halo from [cult-ui](https://cult-ui.com), built into `native/overlay.html` with `npm run build:ui`.
 - `site/`: the website.
 
+## Before Blink acts
+
+After updating an existing checkout, run `npm run build:native` and restart Blink and any MCP clients. Blink refuses to start with the old helper.
+
+The native helper checks controls just before a key or button press. A plain Return in a recognized search field goes through. A possible send, deletion, submission, window close or quit asks for a fresh **yes**. Say or type it within 60 seconds. A changed target, a different answer, or a timeout stops the action. Detected payment actions stay manual. The MCP server has no direct confirmation channel, so it leaves these steps to you.
+
+Checks use macOS accessibility metadata and English labels. A custom control, an unlabeled canvas, a shortcut, a script, or a non-English interface can hide the actual consequence. Keep watching Blink. The checks cannot guarantee every action is safe.
+
 ## Limits
 
 - macOS only for now. A Windows version is in the works.
 - Fine visual puzzles are hard for it (in our runs it got stuck on neal.fun's rotation and nested stop-sign levels), and so are drag-heavy apps.
 - It can mishear. Watch the island, say "stop", or press Ctrl+C in the terminal.
-- It can press anything in any app. Shell commands stay off unless you turn them on in setup.
+- Shell commands stay off unless you turn them on in setup.
 - It's early. Please open an issue when something breaks.
 
 ## Development
 
 `npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
+
+Use `npm run report` to see which route hit the first execution failure in each request. The audit records deterministic, Haiku, Sonnet or custom model routes and keeps earlier attempts when a fallback runs. Safety stops are separate. The parity benchmark flags failed outcome checks even when every tool returned success. A wrong but successful click still needs an independent check or human review to identify the exact step.
 
 ## License
 

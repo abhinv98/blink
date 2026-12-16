@@ -66,8 +66,11 @@ async function main() {
     while (count() === before && Date.now() - t < 60000) await sleep(100);
     await sleep(1200); // let the page settle before checking
     const rec = JSON.parse(readFileSync(LOG, "utf8").split("\n").filter(Boolean).at(-1)!);
-    const verdict = dry ? "dry" : a.check ? (a.check() === true ? "pass" : "fail") : rec.ok && rec.steps.every((s: { ok: boolean }) => s.ok) ? "ran ok" : "fail";
+    const check = dry ? undefined : a.check?.();
+    const verdict = dry ? "dry" : !rec.ok ? "fail" : a.check ? (check === true ? "pass" : "fail") : rec.steps.every((s: { ok: boolean }) => s.ok) ? "ran ok" : "fail";
     results.push({ id: a.id, skydive: a.skydive, blink: a.command, path: rec.path, model: rec.model, doneMs: rec.t.afterStoppedMs,
+      routes: rec.steps.map((s: { route?: string }) => s.route), firstFailure: rec.firstFailure,
+      outcomeMismatch: check !== undefined && check !== true || undefined,
       firstActionMs: rec.t.firstActionMs ?? (rec.path === "fast" ? rec.t.actionsDoneMs : undefined), verdict, result: rec.result, costUsd: rec.costUsd });
     console.log(`  = ${verdict} in ${rec.t.afterStoppedMs} ms (${rec.path}${rec.model ? " " + rec.model : ""})`);
     if (a.after) { const b = count(); blink.stdin!.write(a.after + "\n"); const t2 = Date.now(); while (count() === b && Date.now() - t2 < 10000) await sleep(100); await sleep(500); }

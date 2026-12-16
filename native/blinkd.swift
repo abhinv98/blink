@@ -691,6 +691,95 @@ func snapshot(app: NSRunningApplication, maxNodes: Int) -> [String: Any] {
 
 func element(_ ref: String) -> AXUIElement? { refLock.lock(); defer { refLock.unlock() }; return refs[ref] }
 
+// No AX objects or field contents go back to the model in a confirmation.
+struct ActionTarget: Equatable {
+    let pid: pid_t
+    let element: AXUIElement?
+    let window: AXUIElement?
+    let focus: AXUIElement?
+    let title, label, role: String
+    let operation: Int
+    let draftHash: Int?
+}
+let approvals = ApprovalGate<ActionTarget>()
+func blocked(_ reason: String) -> [String: Any] {
+    ["ok": false, "safety": "blocked", "error": reason]
+}
+
+func checkAction(_ msg: [String: Any], app: NSRunningApplication, element el: AXUIElement?,
+                 label known: String = "", keys: [String] = [], forced: ActionRisk? = nil,
+                 multiple: Bool = false) -> [String: Any]? {
+    let token = msg["approval"] as? String
+    let owner = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(owner, 0.4)
+    var win: AXUIElement?
+    var role = "", labels: [String] = []
+    if let el {
+        // One cross-process read for all control metadata. Omit AXValue on editable fields.
+        let attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute,
+                          kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXWindowAttribute]
+        var result: CFArray?
+        AXUIElementSetMessagingTimeout(el, 0.4)
+        if AXUIElementCopyMultipleAttributeValues(el, attributes as CFArray, [], &result) == .success,
+           let values = result as? [AnyObject], values.count == attributes.count {
+            role = values[1] as? String == "AXSearchField" ? "AXSearchField" : (values[0] as? String ?? "")
+            labels = values[2...4].compactMap { $0 as? String }.filter { !$0.isEmpty }
+            if CFGetTypeID(values[5]) == AXUIElementGetTypeID() { win = (values[5] as! AXUIElement) }
+        }
+        if role.isEmpty { return blocked("Could not verify the target control.") }
+        if labels.isEmpty && ["AXButton", "AXLink", "AXMenuItem"].contains(role),
+           let value = axString(el, kAXValueAttribute), !value.isEmpty { labels.append(value) }
+    }
+    if !known.isEmpty && !labels.contains(known) { labels.append(known) }
+    let label = labels.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    if win == nil { win = axElement(owner, kAXFocusedWindowAttribute) }
+    let title = win.flatMap { axString($0, kAXTitleAttribute) } ?? ""
+    let name = app.localizedName ?? "this app"
+    let activatesField = msg["cmd"] as? String == "press" && ActionPolicy.isField(role)
+    let risk = forced ?? ActionPolicy.classify(keys: activatesField ? ["return"] : keys, role: role,
+                                              label: label, window: name + " " + title)
+    if risk == .allow && token == nil { return nil }
+    if case .block(let why) = risk { return blocked(why) }
+    if multiple { return blocked("Risky button in a batch. Stop and review it separately.") }
+    if el == nil && forced == nil { return blocked("Could not verify the focused control.") }
+    var args = msg
+    args.removeValue(forKey: "id")
+    args.removeValue(forKey: "approval")
+    guard let encoded = try? JSONSerialization.data(withJSONObject: args, options: .sortedKeys) else { return blocked("Invalid action") }
+    let focus = axElement(owner, kAXFocusedUIElementAttribute)
+    var draftHash: Int?
+    if let focus, ActionPolicy.isField(axString(focus, kAXRoleAttribute) ?? ""),
+       axString(focus, kAXSubroleAttribute) != "AXSecureTextField" {
+        draftHash = axString(focus, kAXValueAttribute)?.hashValue
+    }
+    let target = ActionTarget(pid: app.processIdentifier, element: el, window: win, focus: focus,
+                              title: title, label: label, role: role, operation: encoded.hashValue, draftHash: draftHash)
+    if let token {
+        guard approvals.consume(token, for: target), case .confirm = risk else { return blocked("Target changed or approval expired.") }
+        return nil
+    }
+    guard case .confirm(let action) = risk, let code = approvals.issue(target) else { return blocked("Another confirmation is pending.") }
+    return ["ok": false, "safety": "confirm", "challenge": code, "question": "\(action) in \(name)?", "error": "Confirmation required"]
+}
+
+func appOf(_ el: AXUIElement) -> NSRunningApplication? {
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(el, &pid) == .success else { return nil }
+    return NSRunningApplication(processIdentifier: pid)
+}
+
+func controlAt(_ point: CGPoint) -> AXUIElement? {
+    var hit: AXUIElement?
+    AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+    var candidate = hit
+    for _ in 0..<4 {
+        guard let el = candidate else { break }
+        if actionableRoles.contains(axString(el, kAXRoleAttribute) ?? "") { return el }
+        candidate = axElement(el, kAXParentAttribute)
+    }
+    return hit
+}
+
 // MARK: - Keyboard
 
 let keyCodes: [String: CGKeyCode] = [
@@ -813,20 +902,29 @@ func mouseEvent(_ t: CGEventType, _ p: CGPoint, clicks: Int64 = 1) {
     e?.post(tap: .cghidEventTap)
 }
 // points: screen points with the pause before each (ms). A stroke presses at the first point and lifts at the last.
-func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: String?, enter: Bool, app: NSRunningApplication? = nil) {
+func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: String?, app: NSRunningApplication, msg: [String: Any]) -> [String: Any] {
     mouseLock.lock(); defer { mouseLock.unlock() }
-    guard let first = points.first?.0 else { return }
+    guard let first = points.first?.0 else { return blocked("Missing point") }
     // Two agents share one mouse: a click on a window that isn't in front only brings it forward (and is lost),
     // and keys go to whatever is in front. So the target app comes to the front first, inside the lock.
-    if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+    if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
         app.activate(options: [])
         for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier { usleep(10_000) }
         usleep(60_000)
+    }
+    func checkPoint(_ point: CGPoint) -> [String: Any]? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return blocked("Target app changed") }
+        guard let hit = controlAt(point), let owner = appOf(hit), owner.processIdentifier == app.processIdentifier else {
+            return blocked("Point belongs to another app")
+        }
+        let hint = msg["label"] as? String ?? ""
+        return checkAction(msg, app: app, element: hit, label: hint, multiple: points.count > 1 || action == "double")
     }
     mouseEvent(.mouseMoved, first); usleep(25_000)
     switch action {
     case "move": break
     case "double":
+        if let stop = checkPoint(first) { return stop }
         mouseEvent(.leftMouseDown, first); mouseEvent(.leftMouseUp, first); usleep(60_000)
         mouseEvent(.leftMouseDown, first, clicks: 2); mouseEvent(.leftMouseUp, first, clicks: 2)
     case "drag", "stroke":
@@ -836,11 +934,12 @@ func mouseGesture(_ action: String, points: [(CGPoint, Double)], typeAfter: Stri
     default: // click every point given, in order (a grid of squares in one go)
         for (i, (pt, _)) in points.enumerated() {
             if i > 0 { mouseEvent(.mouseMoved, pt); usleep(70_000) }
+            if let stop = checkPoint(pt) { return stop }
             mouseEvent(.leftMouseDown, pt); usleep(45_000); mouseEvent(.leftMouseUp, pt)
         }
     }
-    if let t = typeAfter, !t.isEmpty { usleep(120_000); typeText(t, pid: app?.processIdentifier) }
-    if enter { usleep(60_000); _ = pressCombo("enter", pid: app?.processIdentifier) }
+    if let t = typeAfter, !t.isEmpty { usleep(120_000); typeText(t, pid: app.processIdentifier) }
+    return ["points": points.count, "pid": Int(app.processIdentifier)]
 }
 
 // Puts two apps' front windows side by side on the main screen (left half, right half).
@@ -911,8 +1010,8 @@ func handle(_ msg: [String: Any]) {
     let id = msg["id"] ?? NSNull()
     let cmd = msg["cmd"] as? String ?? ""
     let agent = msg["agent"] as? String ?? "blink"
-    if ["mouse", "type", "key", "press_text"].contains(cmd) && screenLocked() {
-        emit(["id": id, "ok": false, "ms": 0, "error": "the screen is locked; unlock it first"]); return
+    if ["mouse", "type", "key", "press_text", "press", "set_value", "quit_app"].contains(cmd) && screenLocked() {
+        emit(["id": id, "ok": false, "safety": "blocked", "ms": 0, "error": "the screen is locked; unlock it first"]); return
     }
     let t0 = nowMs()
     func reply(error: String, extra: [String: Any]) { var e = extra; e["error"] = error; e["ok"] = false; e["id"] = id; e["ms"] = Int(nowMs() - t0); emit(e) }
@@ -923,6 +1022,9 @@ func handle(_ msg: [String: Any]) {
         emit(r)
     }
     switch cmd {
+    case "cancel_approval":
+        _ = approvals.consume(msg["token"] as? String ?? "", for: nil)
+        reply()
     case "perm":
         reply(["accessibility": AXIsProcessTrusted(), "speech": SFSpeechRecognizer.authorizationStatus().rawValue,
                "microphone": AVCaptureDevice.authorizationStatus(for: .audio).rawValue])
@@ -971,6 +1073,7 @@ func handle(_ msg: [String: Any]) {
         guard !want.isEmpty, let app = NSWorkspace.shared.runningApplications.first(where: {
             $0.activationPolicy == .regular && (($0.localizedName ?? "").lowercased().replacingOccurrences(of: "\u{200e}", with: "") == want)
         }) else { reply(error: "app not running"); return }
+        if let stop = checkAction(msg, app: app, element: nil, forced: .confirm("Quit")) { reply(stop); return }
         reply(["name": app.localizedName ?? "", "quit": app.terminate()])
     case "open_url":
         guard let s = msg["url"] as? String, let url = URL(string: s.contains("://") ? s : "https://" + s) else { reply(error: "bad url"); return }
@@ -1035,6 +1138,7 @@ func handle(_ msg: [String: Any]) {
         }
         walk(w, depth: 0)
         guard let hit = best else { reply(error: "nothing called “\(q)” to press"); return }
+        if let stop = checkAction(msg, app: app, element: hit.el, label: hit.text) { reply(stop); return }
         showGhost(on: hit.el, name: agent, label: String(hit.text.prefix(40)))
         let r = AXUIElementPerformAction(hit.el, kAXPressAction as CFString)
         if r == .success { reply(["pressed": hit.text]) } else { reply(error: "could not press “\(hit.text)”") }
@@ -1097,12 +1201,15 @@ func handle(_ msg: [String: Any]) {
         reply(r)
     case "press":
         guard let ref = msg["ref"] as? String, let el = element(ref) else { reply(error: "unknown ref, take a new snapshot"); return }
+        guard let app = appOf(el) else { reply(blocked("Control no longer available")); return }
+        if let stop = checkAction(msg, app: app, element: el) { reply(stop); return }
         showGhost(on: el, name: agent, label: axString(el, kAXTitleAttribute) ?? axString(el, kAXDescriptionAttribute) ?? ref)
         let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
         if r == .success { reply(["via": "AXPress"]) }
         else if AXUIElementPerformAction(el, "AXConfirm" as CFString) == .success { reply(["via": "AXConfirm"]) }
         else if msg["mouse"] as? Bool == true, let f = axFrame(el) {
             let p = CGPoint(x: f.midX, y: f.midY)
+            guard let hit = controlAt(p), CFEqual(hit, el) else { reply(blocked("Point no longer matches control")); return }
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
             }
@@ -1117,12 +1224,23 @@ func handle(_ msg: [String: Any]) {
         if r == .success { reply(["via": "AXValue"]) } else { reply(error: "set value failed (AX error \(r.rawValue)); focus it and use type") }
     case "type":
         let text = msg["text"] as? String ?? ""
-        let pid = (msg["app"] != nil) ? runningApp(msg["app"])?.processIdentifier : nil
-        typeText(text, pid: pid)
+        guard let app = runningApp(msg["app"]) else { reply(blocked("Target app not running")); return }
+        typeText(text, pid: msg["app"] == nil ? nil : app.processIdentifier)
         reply(["chars": text.count])
     case "key":
-        let pid = (msg["app"] != nil) ? runningApp(msg["app"])?.processIdentifier : nil
-        if let e = pressCombo(msg["combo"] as? String ?? "", pid: pid) { reply(error: e) } else { reply() }
+        let combo = msg["combo"] as? String ?? ""
+        let keys = ActionPolicy.keys(combo)
+        var pid: pid_t?
+        if ActionPolicy.needsTarget(keys) || msg["approval"] != nil {
+            guard let app = runningApp(msg["app"]) else { reply(blocked("Target app not running")); return }
+            let field = axElement(prepared(app), kAXFocusedUIElementAttribute)
+            if let stop = checkAction(msg, app: app, element: field, keys: keys) { reply(stop); return }
+            pid = app.processIdentifier
+        } else if msg["app"] != nil {
+            guard let app = runningApp(msg["app"]) else { reply(blocked("Target app not running")); return }
+            pid = app.processIdentifier
+        }
+        if let e = pressCombo(combo, pid: pid) { reply(error: e) } else { reply() }
     case "applescript":
         let src = msg["source"] as? String ?? ""
         DispatchQueue.main.async {
@@ -1197,8 +1315,8 @@ func handle(_ msg: [String: Any]) {
         }
         if let f = pts.first?.0 { DispatchQueue.main.async { overlay.ghost(agent, x: f.x, y: f.y, color: colorFor(agent), label: msg["label"] as? String ?? action) } }
         workQueue.async {
-            mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, enter: msg["enter"] as? Bool ?? false, app: runningApp(msg["app"]))
-            reply(["points": pts.count])
+            guard let target = runningApp(msg["app"]) else { reply(blocked("Target app not running")); return }
+            reply(mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, app: target, msg: msg))
         }
         return
     case "draw":
@@ -1245,5 +1363,5 @@ Thread.detachNewThread {
 }
 NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { handleFlags($0) }
 NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { handleFlags($0); return $0 }
-emit(["event": "ready", "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+emit(["event": "ready", "actionPolicy": 1, "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
 app.run()

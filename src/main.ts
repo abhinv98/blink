@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, appendFileSync, createReadStream } from "node:fs
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
+import { summarizeSteps, type Step } from "./trace.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom } from "./agent.ts";
 import { Focus } from "./focus.ts";
@@ -42,6 +43,10 @@ if (process.env.BLINK_STT === "whisper" && (!whisperBinary() || !existsSync(WHIS
 }
 const native = new Native();
 const ready = await native.ready;
+if (ready.actionPolicy !== 1) {
+  native.close();
+  throw new Error("Outdated blinkd. Run npm run build:native and restart Blink.");
+}
 if (!ready.accessibility) {
   console.log("Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow your terminal app, then restart.");
 }
@@ -53,6 +58,7 @@ let pendingConfirm: ((answer: string) => void) | null = null; // a confirm quest
 let agent: Agent | null = null;
 // Asks you something on the island and waits for the spoken (or typed) answer.
 function ask(question: string, options?: string[]): Promise<string> {
+  if (pendingConfirm) return Promise.resolve("no, another question is pending");
   return new Promise((resolve) => {
     native.hud([question, ...(options ?? [])].join("\u001f"), "confirm"); // the island shows the options as chips
     console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
@@ -60,6 +66,7 @@ function ask(question: string, options?: string[]): Promise<string> {
     pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
   });
 }
+native.ask = ask;
 { const scr = await native.call("screen"); if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`; }
 if (USE_AGENT) {
   agent = new Agent(native, focus);
@@ -157,10 +164,13 @@ type Audit = {
   frontApp?: string; namedApp?: string; model?: string; smart?: boolean; costUsd?: number; waitedForYouMs?: number; preRead?: { app: string; chars: number; ms: number; ok: boolean };
   speech?: { spokeMs: number; endpointMs: number };
   t: { routeMs: number; snapshotWaitMs?: number; snapshot?: string; ttftMs?: number; firstActionMs?: number; actionsDoneMs: number; replyMs?: number; afterStoppedMs: number };
-  modelCalls?: number; steps: { action: string; target: string; at: number; ms: number; ok: boolean; error?: string; streamed?: boolean }[];
+  modelCalls?: number; steps: Step[];
   looks?: Trace["looks"]; calls?: Trace["calls"]; helpers?: { app: string; model: string; ms: number; costUsd: number; looks: number; steps: number; ok: boolean }[];
 };
-function writeAudit(a: Audit) { appendFileSync(LOG, JSON.stringify(a) + "\n"); }
+function writeAudit(a: Audit) {
+  const trace = summarizeSteps(a.steps, a.path === "fast" ? "deterministic" : a.model ?? a.path);
+  appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n");
+}
 
 const GAVE_UP = /\b(I|we) (couldn'?t|could not|can'?t find|cannot find|wasn'?t able|was unable|didn'?t find|did not find|can'?t (see|get|tell))\b|\bno (results|matches?) (for|found)\b/i
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
@@ -184,6 +194,7 @@ async function run(h: Heard) {
   const spoke = base.speech ? `spoke ${sec(base.speech.spokeMs)}, endpoint ${base.speech.endpointMs}ms + ` : "";
 
   let fastTried: Audit["fastTried"];
+  const attempted: Step[] = [];
   const nt = normalize(h.text);
   if (CANVAS_SHOW.test(nt) || CANVAS_HIDE.test(nt)) {
     const show = CANVAS_SHOW.test(nt);
@@ -250,7 +261,7 @@ async function run(h: Heard) {
       // a site or search opens in the browser you're using, not just the system default
       if (s.cmd === "open_url" && !s.args?.app && browser) s.args = { ...s.args, app: browser };
     }
-    if (plan.preferTab && browser) {
+    if (plan.preferTab && browser && !DRY) {
       const at = performance.now();
       const r = await native.call("switch_tab", { app: browser, query: plan.preferTab });
       if (r.ok) {
@@ -264,7 +275,8 @@ async function run(h: Heard) {
     }
     const routeMs = Math.round(performance.now() - p0);
     native.hud(plan.label, "fast");
-    const steps: Audit["steps"] = [];
+    const steps = attempted;
+    let waited = 0;
     let error: string | undefined;
     for (const s of plan.steps) {
       const at = performance.now();
@@ -273,16 +285,18 @@ async function run(h: Heard) {
         if (!f.ok) { steps.push({ action: "focus", target: "", at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: false, error: f.error }); error = f.error; break; }
         if (f.switchedTo) steps.push({ action: "focus", target: f.switchedTo, at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: true });
       }
-      const r = process.env.BLINK_DRY === "1" ? { id: 0, ok: true, ms: 0 } : await native.call(s.cmd, s.args ?? {});
+      const r: Reply = DRY ? { id: 0, ok: true, ms: 0 } : await native.call(s.cmd, s.args ?? {});
       if (process.env.BLINK_DRY === "1") console.log(`   [dry] ${s.cmd} ${JSON.stringify(s.args ?? {})}`);
-      steps.push({ action: s.cmd, target: String(Object.values(s.args ?? {})[0] ?? ""), at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
-      if (!r.ok) { error = r.error; break; }
+      waited += r.waitMs ?? 0;
+      steps.push({ action: s.cmd, safety: r.safety, waitMs: r.waitMs, target: s.cmd === "type" ? "" : String(Object.values(s.args ?? {})[0] ?? ""),
+        at: Math.round(at - p0), ms: Math.max(0, Math.round(performance.now() - at) - (r.waitMs ?? 0)), ok: r.ok, error: r.error });
+      if (!r.ok) { error = r.error ?? "Action failed"; break; }
     }
-    const doneMs = Math.round(performance.now() - p0);
-    const after = Date.now() - stopped;
-    if (!error || !agent) {
+    const doneMs = Math.round(performance.now() - p0) - waited;
+    const after = Date.now() - stopped - waited;
+    if (!error || !agent || steps.at(-1)?.safety === "blocked") {
       native.hud(error ? `${plan.label}: ${error}` : plan.label, error ? "error" : "done");
-      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
+      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps, waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
       console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped`)}`);
       return;
     }
@@ -318,12 +332,20 @@ async function run(h: Heard) {
   const sentPerf = performance.now();
   let s = await agent.send(h.text, { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop }, smart);
   // The quick model gave up: one more go on the stronger model, told to try harder. Costs more only when it's needed.
-  if (!smart && !me.superseded && GAVE_UP.test(s.result ?? "")) {
+  if (!smart && !me.superseded && !s.blocked && GAVE_UP.test(s.result ?? "")) {
     console.log(dim(`   quick model gave up ("${String(s.result).slice(0, 60)}…"); trying again on the stronger model`));
     const first = s;
+    const offset = Math.round(performance.now() - sentPerf);
     s = await agent.send(`${h.text}\n\n(First try ended with: "${String(first.result).slice(0, 300)}". Try harder: use the site's search, open the most relevant page and read it, try a second route before giving up.)`,
       { currentApp: target, situation: situ }, true);
-    s = { ...s, costUsd: (s.costUsd ?? 0) + (first.costUsd ?? 0), modelCalls: s.modelCalls + first.modelCalls, waitedForUserMs: s.waitedForUserMs + first.waitedForUserMs };
+    s.trace = {
+      steps: [...first.trace.steps, ...s.trace.steps.map(x => ({ ...x, at: x.at + offset }))],
+      looks: [...first.trace.looks, ...s.trace.looks.map(x => ({ ...x, at: x.at + offset }))],
+      calls: [...first.trace.calls, ...s.trace.calls.map(x => ({ ...x, at: x.at + offset, end: x.end === undefined ? undefined : x.end + offset }))],
+    };
+    s = { ...s, firstActionAt: first.firstActionAt ?? s.firstActionAt, ttftMs: first.ttftMs ?? s.ttftMs,
+      costUsd: (s.costUsd ?? 0) + (first.costUsd ?? 0), modelCalls: s.modelCalls + first.modelCalls,
+      steps: first.steps + s.steps, waitedForUserMs: s.waitedForUserMs + first.waitedForUserMs };
   }
   const end = performance.now();
   const actionsDone = s.actionsDoneAt ?? end;
@@ -337,7 +359,7 @@ async function run(h: Heard) {
     t: { routeMs: Math.round(sentPerf - p0 - look.waitedMs), snapshotWaitMs: look.waitedMs, snapshot: look.note, ttftMs: s.ttftMs,
       firstActionMs: fromStart(s.firstActionAt), actionsDoneMs: fromStart(actionsDone)!, replyMs: fromStart(end), afterStoppedMs: afterStopped },
     modelCalls: s.modelCalls, waitedForYouMs: s.waitedForUserMs ? Math.round(s.waitedForUserMs) : undefined,
-    steps: s.trace.steps.map((x) => ({ ...x, at: x.at + shift })),
+    steps: [...attempted.map(x => ({ ...x, route: "deterministic" })), ...s.trace.steps.map((x) => ({ ...x, at: x.at + shift }))],
     looks: s.trace.looks.map((x) => ({ ...x, at: x.at + shift })),
     calls: s.trace.calls.map((c) => ({ at: c.at + shift, ttft: c.ttft, end: c.end === undefined ? undefined : c.end + shift })),
   });

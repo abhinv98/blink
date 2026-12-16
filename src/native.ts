@@ -3,16 +3,19 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
+import { checkedCall } from "./safety.ts";
 import path from "node:path";
 
-export type Reply = { id: number; ok: boolean; ms: number; error?: string; [key: string]: unknown };
+export type Reply = { id: number; ok: boolean; ms: number; error?: string; safety?: "approved" | "blocked"; waitMs?: number; [key: string]: unknown };
+
+export type NativeReply = Reply | { id: number; ok: false; ms: number; safety: "confirm"; challenge: string; question: string };
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "blinkd");
 
 export class Native extends EventEmitter {
   proc: ChildProcess;
   seq = 0;
-  pending = new Map<number, (r: Reply) => void>();
+  pending = new Map<number, (r: NativeReply) => void>();
   ready: Promise<Record<string, unknown>>;
 
   constructor() {
@@ -27,14 +30,20 @@ export class Native extends EventEmitter {
       if (typeof msg.id === "number") {
         const done = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        done?.(msg as Reply);
+        done?.(msg as NativeReply);
       } else if (typeof msg.event === "string") {
         this.emit(msg.event, msg);
       }
     });
   }
 
+  ask?: (question: string) => Promise<string>;
+
   call(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 15000): Promise<Reply> {
+    return checkedCall((name, params) => this.request(name, params, timeoutMs), cmd, args, this.ask);
+  }
+
+  private request(cmd: string, args: Record<string, unknown>, timeoutMs: number): Promise<NativeReply> {
     const id = ++this.seq;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
