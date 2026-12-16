@@ -654,7 +654,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   // Starts the session process and caches the prompt before the first real command.
   async warm(): Promise<number> {
     const t = performance.now();
-    await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready");
+    await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready", {}, false, true);
     this.warming = false;
     return performance.now() - t;
   }
@@ -752,8 +752,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   }
 
   // Sends one command. A command still running is interrupted first (barge-in).
-  async send(command: string, ctx: Context = {}, smart = false): Promise<TurnStats> {
-    if (!this.warming) await this.ready; // a fresh conversation still warming up
+  async send(command: string, ctx: Context = {}, smart = false, warmUp = false): Promise<TurnStats> {
+    if (!warmUp) await this.ready; // a fresh conversation still warming up: commands wait for it
     if (this.busy) {
       // Barge-in: stop the running turn and let its result arrive before starting the next,
       // so the old result can't be mistaken for the new one.
