@@ -153,6 +153,53 @@ section { scroll-margin-top: 72px; }
 .t-wide { grid-column: span 2; aspect-ratio: 2.4 / 1; }
 .t-half { grid-column: span 2; }
 
+/* Progress. The open circle marks work still to verify. */
+.progress { margin: clamp(110px, 13vw, 200px) var(--m) 0; padding: clamp(24px, 4.6vw, 80px); background: var(--ink); color: var(--paper); border-radius: clamp(30px, 5vw, 88px); }
+.progress :focus-visible { outline-color: var(--accent); }
+.progress-top, .build { display: grid; grid-template-columns: 0.92fr 1fr; align-items: start; gap: 7%; }
+.progress-top { align-items: center; }
+.progress-top h2 { max-width: 9em; text-wrap: balance; }
+.progress-top p { max-width: 43ch; font-size: clamp(1.1rem, 1.55vw, 1.6rem); line-height: 1.36; }
+.versions { display: flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%; overflow-x: auto; padding: 5px; background: #254435; border-radius: var(--pill); margin: clamp(32px, 4vw, 68px) 0; }
+.versions a { flex: none; display: inline-flex; gap: 10px; align-items: center; justify-content: center; min-height: 46px; padding: 0 clamp(16px, 2vw, 36px); font-weight: 500; font-size: 1rem; text-decoration: none; border-radius: var(--pill); transition: background-color 160ms ease; }
+.versions a:focus-visible { outline-offset: -3px; outline-color: white; }
+.versions a:hover { background: #345846; }
+.versions a[aria-current] { background: var(--accent); color: var(--ink); }
+.versions a[aria-current]:focus-visible { outline-color: var(--ink); }
+.versions span { font-size: 0.76em; text-transform: uppercase; letter-spacing: 0.05em; }
+.build { scroll-margin-top: 90px; min-height: 19em; }
+.build[hidden] { display: none; }
+.no-js .build + .build { margin-top: 60px; }
+.build-label, .build-intro a { color: var(--accent); font-size: var(--step-small); font-weight: 500; }
+.build h3 { font: 300 clamp(1.85rem, 3vw, 3.25rem)/1.07 var(--display); letter-spacing: -0.02em; margin: 14px 0 20px; text-wrap: balance; }
+.build-intro p:not(.build-label) { max-width: 37ch; color: #d5e1d9; }
+.build-intro > a { display: inline-block; margin-top: 26px; }
+.checkpoints { margin: 0; padding: 0; list-style: none; }
+.checkpoints li { position: relative; padding: 0 0 1.55em 46px; }
+.checkpoints li:last-child { padding-bottom: 0; }
+.checkpoints li::before { position: absolute; inset: 0.1em auto auto 0; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #9bb0a4; content: ""; }
+.checkpoints li:not(:last-child)::after { position: absolute; left: 12px; top: calc(0.1em + 32px); bottom: 4px; width: 2px; content: ""; background: #4a6959; }
+.checkpoints [data-state="done"]::before { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m6 12 4 4 8-9' fill='none' stroke='%230d2a1c' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/24px no-repeat; border-color: var(--accent); }
+.checkpoints [data-state="partial"]::before { background: linear-gradient(to right,var(--accent) 50%,transparent 50%); border-color: var(--accent); }
+.checkpoints strong { display: block; font-size: clamp(1.14rem, 1.52vw, 1.6rem); font-weight: 500; line-height: 1.3; }
+.checkpoints span { display: block; color: #c0d1c6; margin-top: 6px; max-width: 49ch; font-size: 0.92em; }
+.progress-foot { border-top: 1px solid #486553; margin-top: 36px; padding-top: 28px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.progress-foot .pill-btn { background: var(--paper); color: var(--ink); }
+.progress-foot .pill-btn:hover { background: var(--accent); }
+@media (max-width: 820px) {
+  .progress-top, .build { grid-template-columns: 1fr; gap: 22px; }
+  .progress-top h2 { max-width: none; }
+  .build { gap: 36px; }
+  .versions { width: 100%; gap: 0; padding: 4px; }
+  .versions a { flex: 1 0 auto; font-size: clamp(0.8rem, 3.35vw, 1rem); padding: 0 6px; min-height: 44px; gap: 5px; }
+  .checkpoints li { padding-left: 39px; }
+  .build-intro > a { margin-top: 16px; }
+}
+@media (max-width: 380px) {
+  .progress { padding: 24px 18px; }
+  .versions span { display: none; }
+}
+
 /* Questions */
 .faq { padding: 200px var(--m) 0; display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap); align-items: start; }
 .faq h2 { grid-column: 1 / 5; position: sticky; top: 90px; }
@@ -218,7 +265,7 @@ section { scroll-margin-top: 72px; }
 
 /* Phone */
 @media (max-width: 760px) {
-  .top-links a:not(:last-child) { display: none; }
+  .top-links a:not(:last-child):not([href="#progress"]) { display: none; }
   .guide { display: none; }
   .hero { align-items: start; padding-top: 112px; min-height: 100svh; }
   .hero-mark { top: auto; bottom: -4svh; left: 50%; width: 150vw; transform: translateX(-50%); }

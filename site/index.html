@@ -17,7 +17,7 @@
 <body>
   <header class="top">
     <a class="brand" href="#top" aria-label="Blink, home"><img src="logo.svg" alt="" width="46" height="22"><span>blink</span></a>
-    <nav class="top-links" aria-label="Main"><a href="#why">Why</a><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
+    <nav class="top-links" aria-label="Main"><a href="#why">Why</a><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="#progress">Progress</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
   </header>
 
   <!-- Blink's own island narrates the page as you scroll -->
@@ -123,12 +123,71 @@
         <div class="t"><p class="mark">8 of 8</p><p>forensic checks on captchastrophe's handwriting test, first try, scored by its <a href="https://github.com/pc-style/captchastrophe">open-source judge</a>, which we tuned the pen against. Skydive needed a retry.</p></div>
         <div class="t"><p class="mark">Level 6</p><p>on neal.fun's “I'm Not a Robot”, from level 1: where Skydive got to in Theo's demo. Another run reached level 9.</p></div>
         <figure class="t t-img t-tall"><img src="media/tic-tac-toe.jpg" alt="Blink winning tic-tac-toe on level 6" width="440" height="600" loading="lazy"></figure>
-        <div class="t"><p class="mark">8 of 11</p><p>live-site <a href="https://github.com/MinorJerry/WebVoyager">WebVoyager</a> tasks on the current build, median 16 s and $0.04 each. The full 26-task run is still to come.</p></div>
+        <div class="t"><p class="mark">8 of 11</p><p>live-site <a href="https://github.com/MinorJerry/WebVoyager">WebVoyager</a> tasks on v0.1.0, median 16 s and $0.04 each. <a href="#progress">Track the next run</a>.</p></div>
         <div class="t"><p class="mark">87% · 68.6%</p><p>OpenAI Operator on WebVoyager, self-reported and in an <a href="https://arxiv.org/abs/2603.29020">independent re-run</a>. A different task set from ours.</p></div>
         <div class="t"><p class="mark">About 2 min</p><p>per task for Skydive on OSWorld 2.1, the only benchmark <a href="https://the-decoder.com/openai-launches-skydive-to-let-chatgpt-control-computers-via-live-video/">OpenAI published</a>. No per-action times.</p></div>
         <figure class="t t-img t-wide"><img src="media/verified.jpg" alt="Chrome on the word-search level beside Opera GX showing the captcha verified" width="1600" height="730" loading="lazy"></figure>
         <div class="t t-half"><p class="mark">From $100</p><p>a month: Skydive comes with ChatGPT Pro and counts against <a href="https://www.orcarouter.ai/blog/openai-skydive-gpt-6-1-terra">5 to 25 hours a week</a>. Blink is free; you pay Anthropic per command.</p></div>
         <div class="t t-half"><p class="mark">0.8 s</p><p>to hear a Spanish command and tell which language it was, on the Mac with whisper.cpp. Hindi took 3.8 s, cold.</p></div>
+      </div>
+    </section>
+
+    <section class="progress" id="progress" aria-labelledby="progress-h" data-guide="Blink, version by version">
+      <div class="progress-top">
+        <h2 id="progress-h">Where Blink stands</h2>
+        <p>Our goal is to make everyday Mac tasks faster by voice, while keeping you in control of what gets sent, deleted or paid for.</p>
+      </div>
+      <div class="progress-body">
+        <nav class="versions" aria-label="Blink versions">
+          <a href="#v0-1-0">v0.1.0</a>
+          <a href="#v0-2-0" aria-current="true">v0.2.0 <span>Now</span></a>
+          <a href="#next">Next goal</a>
+        </nav>
+        <div class="builds" aria-live="polite">
+          <article id="v0-1-0" class="build">
+            <div class="build-intro">
+              <p class="build-label">v0.1.0 · <time datetime="2026-12-16">16 Dec 2026</time></p>
+              <h3>Voice control on Mac</h3>
+              <p>Switch tabs, open apps and find text without an API key. For longer tasks, Blink can work through the Claude app or run helpers in separate browsers.</p>
+              <a href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub ↗</a>
+            </div>
+            <ul class="checkpoints">
+              <li data-state="done"><strong>21 tests passed</strong><span>Command routing, focus, handwriting and the guided tour.</span></li>
+              <li data-state="done"><strong>12 desktop commands completed</strong><span>Some checks relied on tool responses. <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">See the run ↗</a></span></li>
+              <li data-state="partial"><strong>8 of 11 web tasks passed</strong><span>We tested a subset of WebVoyager. <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/webvoyager-results.json">See results ↗</a></span></li>
+            </ul>
+          </article>
+          <article id="v0-2-0" class="build" data-current>
+            <div class="build-intro">
+              <p class="build-label">v0.2.0 · <time datetime="2026-12-16">16 Dec 2026</time></p>
+              <h3>Before you hit Enter</h3>
+              <p>Blink checks the focused field. It can run a search right away, ask before sending a message and leave detected payments to you.</p>
+              <a href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View changes on GitHub ↗</a>
+            </div>
+            <ul class="checkpoints">
+              <li data-state="done"><strong>31 tests passed</strong><span>The suite includes 28 examples of how Blink handles risky actions. <a href="https://github.com/abhinv98/blink/blob/aea93b3/test/action-policy.swift">See examples ↗</a></span></li>
+              <li data-state="done"><strong>12 of 12 commands kept their routes</strong><span>Each saved command still uses the same local or model path. Blink logs which route hit the first failure.</span></li>
+              <li data-state="pending"><strong>Live Mac testing pending</strong><span>We still need to measure how often Blink gets the right result and how long it takes in real apps.</span></li>
+            </ul>
+          </article>
+          <article id="next" class="build">
+            <div class="build-intro">
+              <p class="build-label">Next goal · Planned</p>
+              <h3>Prove it in real apps</h3>
+              <p>Can Blink catch risky actions without slowing down everyday commands? We’ll compare both versions on the same Mac and publish the misses alongside the wins.</p>
+              <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Read the benchmark method ↗</a>
+            </div>
+            <ul class="checkpoints">
+              <li data-state="pending"><strong>Replay 12 desktop commands</strong><span>Check the result on screen and compare median and slowest response times.</span></li>
+              <li data-state="pending"><strong>Test three uses of Enter</strong><span>Verify search, message confirmation and payment handoff in test forms using dummy data.</span></li>
+              <li data-state="pending"><strong>Run 26 WebVoyager tasks</strong><span>Publish successes, failures and cost per task for the full Blink test set.</span></li>
+            </ul>
+          </article>
+        </div>
+      </div>
+      <div class="progress-foot">
+        <p>Want to build Blink with us?</p>
+        <a class="pill-btn pill-small" href="https://github.com/abhinv98/blink/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22">Find a task on GitHub ↗</a>
       </div>
     </section>
 
@@ -140,7 +199,7 @@
         <div><dt>Windows?</dt><dd>Not yet. Blink is Mac only for now; a Windows version is in the works and will be released here.</dd></div>
         <div><dt>What leaves my Mac?</dt><dd>Never your voice: speech is recognised on the Mac. A Claude command sends your words and what it needs to act, like the front app, tab titles and page text, or a window screenshot when it has to look. Instant commands send nothing.</dd></div>
         <div><dt>Where is it weaker than Skydive?</dt><dd>Anything that needs eyes. It got stuck on neal.fun's rotation and nested stop-sign levels, and drag-heavy apps are hard for it. Skydive is also quicker to open a link while you're still talking.</dd></div>
-        <div><dt>Can it do something I didn't want?</dt><dd>It asks out loud before sending, deleting, buying or quitting, never types into a terminal, stays out of private apps unless you name them, and stops the moment you say “stop”.</dd></div>
+        <div><dt>Can it do something I didn't want?</dt><dd>Yes. Blink asks before recognized sends, deletions and quits, and leaves detected payments to you. Apps can hide or mislabel controls. Watch the island and say “stop” to interrupt.</dd></div>
       </dl>
     </section>
 
@@ -176,6 +235,7 @@
       <a class="pill-btn pill-small" href="#top">Back to top</a>
     </div>
   </footer>
+  <script src="progress.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

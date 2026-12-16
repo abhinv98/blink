@@ -12,7 +12,7 @@
     "build:native": "sh scripts/build-native.sh",
     "start": "node src/main.ts",
     "text": "node src/main.ts --text",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/*.test.ts && node scripts/check-progress.js",
     "report": "node src/report.ts",
     "watch": "node src/report.ts --watch",
     "bench:parity": "node bench/parity.ts",

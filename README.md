@@ -2,7 +2,7 @@
 
 Voice control for your Mac, presented by GroundUP. Hold a key, say what you want, let go, and Blink does it.
 
-Website and benchmarks: https://blink-groundup.vercel.app
+[Website](https://blink-groundup.vercel.app) · [Version tracker](https://blink-groundup.vercel.app/#progress) · [Benchmarks](docs/benchmark.md)
 
 "Go back to the GitHub tab." "Open the Kipling link." "Find pricing on this page." "Open Chrome and Opera GX side by side." "Show me my desktop and put a note on it about my folders." It works in any language.
 
@@ -106,6 +106,10 @@ Checks use macOS accessibility metadata and English labels. A custom control, an
 `npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
 
 Use `npm run report` to see which route hit the first execution failure in each request. The audit records deterministic, Haiku, Sonnet or custom model routes and keeps earlier attempts when a fallback runs. Safety stops are separate. The parity benchmark flags failed outcome checks even when every tool returned success. A wrong but successful click still needs an independent check or human review to identify the exact step.
+
+### Updating the public tracker
+
+For each new package version, add a version link and matching article in the progress section of `site/index.html`. Move `data-current`, the “Now” label and `aria-current` to the new version. Keep earlier results linked to the commits that produced them. Update the next goal and run `npm test` to check that the tracker matches the package version.
 
 ## License
 
