@@ -11,6 +11,11 @@ import { Native, type Reply } from "./native.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom } from "./agent.ts";
 import { Focus } from "./focus.ts";
+import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
+import { Tutorial } from "./tutorial.ts";
+import { BLINK_HOME } from "./config.ts";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 
 const args = new Set(process.argv.slice(2));
 const VOICE = !args.has("--text");
@@ -28,6 +33,11 @@ mkdirSync("logs", { recursive: true });
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 
+// "Any language" needs whisper.cpp and its model; without them, Apple's recogniser in the set language takes over.
+if (process.env.BLINK_STT === "whisper" && (!whisperBinary() || !existsSync(WHISPER_MODEL))) {
+  console.log(`Any-language speech needs ${whisperBinary() ? "its model" : "whisper.cpp (brew install whisper-cpp)"}: run npm run setup. Using Apple speech (${process.env.BLINK_LOCALE ?? "en-US"}) for now.`);
+  process.env.BLINK_STT = "apple";
+}
 const native = new Native();
 const ready = await native.ready;
 if (!ready.accessibility) {
@@ -48,9 +58,8 @@ function ask(question: string, options?: string[]): Promise<string> {
     pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
   });
 }
+{ const scr = await native.call("screen"); if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`; }
 if (USE_AGENT) {
-  const scr = await native.call("screen");
-  if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`;
   agent = new Agent(native, focus);
   agent.onText = (t) => native.hud(t, "done");
   agent.onActionsDone = () => native.hud("Done", "done");
@@ -127,6 +136,7 @@ async function situation(text: string, front: string): Promise<string> {
     lines.push(`Browser in use: ${browser}. Open tabs (front window):\n${list.join("\n")}`);
   } else if (browser) lines.push(`Browser in use: ${browser}`);
   lines.push(`Time: ${new Date().toLocaleString()}`);
+  if (spokenLanguage && spokenLanguage !== "en") lines.push(`The user spoke ${spokenLanguage} (language code): reply in that language.`);
   const room = resources();
   if (lowOnRoom(room)) lines.push(`The Mac is short on room (${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free): reuse open tabs and windows, open nothing extra, and mention it if a task needs more.`);
   return lines.join("\n");
@@ -341,7 +351,7 @@ async function run(h: Heard) {
 let speechStart: number | undefined;
 let lastPartial: number | undefined;
 native.on("speech_start", (e) => { speechStart = e.t as number; void startPrefetch(); });
-const STOP = /^(stop|cancel|wait|no stop|stop it|stop stop|hold on|never ?mind|abort|no no|stop that|no stop doing that)$/;
+const STOP = /^(stop|cancel|wait|no stop|stop it|stop stop|hold on|never ?mind|abort|no no|stop that|no stop doing that|ruko|ruk jao|bas|band karo|para|alto|detente|arrête|arrete|stopp|halt)$/;
 async function stopAll(h: Heard) {
   const at = Date.now();
   if (pendingConfirm) pendingConfirm("no, stop");
@@ -365,6 +375,8 @@ native.on("final", (e) => {
   onFinal(h);
 });
 function onFinal(h: Heard) {
+  if (tutorial?.active && tutorial.handle(h.text)) return; // "pause", "resume", "stop" are for the tour while it's on
+  if (TUTORIAL_ASK.test(h.text)) { startTutorial(); return; }
   const n = normalize(h.text);
   if (!paused && PAUSE.test(n)) { paused = true; native.hud("Paused. Say “resume listening”", "done"); console.log(dim("⏸ paused (say \"resume listening\")")); return; }
   if (paused) {
@@ -399,6 +411,20 @@ function onFinal(h: Heard) {
 }
 native.on("hold", (e) => { if (!paused) native.hud(`… ${e.word}`, "listening"); });
 native.on("listening", (e) => console.log(dim(`listening (${e.locale}, ${e.onDevice ? "on-device" : "server"} recognition, ${MODE === "ptt" ? "push-to-talk" : `${MODE} mode, ${SPEECH_SILENCE_MS}ms endpoint`})`)));
+// "Any language" mode: the recording goes to Whisper, which says what was said and in which language.
+let spokenLanguage: string | undefined;
+native.on("ptt_audio", async (e) => {
+  native.hud("Understanding…", "listening");
+  const t0 = Date.now();
+  try {
+    const r = await transcribe(String(e.path));
+    if (!r.text) { native.hud("Didn't catch that", "error"); return; }
+    spokenLanguage = r.language;
+    console.log(dim(`   heard (${r.language ?? "?"}, ${Date.now() - t0}ms): ${r.text}`));
+    native.hud(r.text, "listening");
+    onFinal({ text: r.text, input: "voice", speechStart: t0 - Number(e.ms ?? 0), lastPartial: t0, final: Date.now() });
+  } catch (err) { native.hud(`Speech recognition failed: ${err}`, "error"); }
+});
 native.on("ptt_down", () => { void startPrefetch(); native.hud(pendingConfirm ? "Answer: yes or no…" : `Listening… release ${pttKeyName()} to send`, "listening"); });
 // Tells you why nothing was heard: no audio at all, a silent microphone, or speech it couldn't make out.
 let lastPtt: { buffers: number; peak: number; mic: string; engineRunning: boolean } | null = null;
@@ -421,14 +447,30 @@ native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.
 
 if (VOICE) {
   console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
-  const r = await native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE }, 120000);
+  const [r, werr] = await Promise.all([
+    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE }, 120000),
+    process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
+  ]);
   if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
+  if (werr) console.log(`Any-language speech is off: ${werr}.`);
+  else if (process.env.BLINK_STT === "whisper") console.log(dim("speech: any language, detected automatically (whisper.cpp, on this Mac)"));
+}
+// The tour: once, after setup, the first time Blink starts with voice; again whenever you ask for it.
+const TUTORIAL_DONE = path.join(BLINK_HOME, "tutorial-done");
+const TUTORIAL_ASK = /\b(show me the|start the|replay the|play the) tutorial\b|^tutorial$|\bhow do i use (you|blink)\b/i;
+let tutorial: Tutorial | null = null;
+function startTutorial() {
+  const [w, h] = (process.env.BLINK_SCREEN ?? "1920x1080").split("x").map(Number);
+  tutorial = new Tutorial(native, pttKeyName(), w, h, () => { try { writeFileSync(TUTORIAL_DONE, new Date().toISOString()); } catch {} });
+  tutorial.start();
 }
 console.log(`Blink ready${agent ? ` · Claude ${agent.model}` : " · fast path only"} · logging to ${LOG} (session ${SESSION}). ${VOICE ? "Speak, or type" : "Type"} a command; Ctrl+C quits.`);
 if (VOICE) console.log(MODE === "ptt"
   ? `Hold ${pttKeyName()} while you talk; release to send. (Change this with npm run setup.)`
   : MODE === "wake" ? "Start commands with \"Blink, …\". Everything else is ignored."
   : dim("Say \"pause listening\" before talking to anyone else; \"resume listening\" to continue."));
+
+if (VOICE && !existsSync(TUTORIAL_DONE)) setTimeout(startTutorial, 800);
 
 // Typed commands take the same path.
 const rl = createInterface({ input: process.stdin });
@@ -442,6 +484,10 @@ function onLine(line: string) {
   if (RESUME.test(normalize(text))) { paused = false; console.log(dim("▶ voice listening again")); return; }
   // "voice:<ms>:<words>" plays a spoken command through the voice pipeline: the island shows the words arriving
   // over <ms>, as push-to-talk would, then it is handled exactly like speech (demos and tests without a microphone).
+  if (!text.startsWith("voice:")) {
+    if (tutorial?.active && tutorial.handle(text)) return;
+    if (TUTORIAL_ASK.test(text)) { startTutorial(); return; }
+  }
   const sim = text.match(/^voice:(\d+):(.+)$/);
   if (sim) { void simulateVoice(sim[2], Number(sim[1])); return; }
   if (pendingConfirm) { pendingConfirm(text); return; }

@@ -64,10 +64,29 @@ function arrowPaths(from: [number, number], to: [number, number], bend = 0.18) {
 }
 
 // Handwritten text: the real pen strokes, drawn at a (sped-up) human pace. Returns the elements and when it ends.
-function writing(text: string, x: number, y: number, w: number, size: number, start: number, color: string, seed: number, speed = 2.4) {
+// maxDur caps how long the writing takes, however much there is: long notes write faster, short ones at a human pace.
+function writing(text: string, x: number, y: number, w: number, size: number, start: number, color: string, seed: number, speed = 2.4, maxDur = 4) {
+  // The pen font only has Latin letters: other scripts (Hindi, Arabic, Chinese…) are written in the system font,
+  // revealed left to right at the same pace, so every language still appears as if written.
+  if (/[^\x20-\x7e\n]/.test(text)) {
+    const perLine = Math.max(4, Math.floor(w / (size * 0.62)))
+    const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0)
+    const dur = Math.min(6, 0.25 + text.length * 0.06 / (speed / 2.4))
+    const el = (
+      <foreignObject key={`t${seed}`} x={x} y={y} width={w} height={lines * size * 1.6 + size}>
+        <motion.div className="hand" style={{ fontSize: size * 1.05, lineHeight: 1.45, color, whiteSpace: "pre-line", fontFamily: `"Noteworthy", "Kohinoor Devanagari", system-ui, sans-serif` }}
+          initial={{ clipPath: "inset(0 100% 0 0)" }} animate={{ clipPath: "inset(0 0% 0 0)" }} transition={{ duration: dur, delay: start, ease: "linear" }}>
+          {text}
+        </motion.div>
+      </foreignObject>
+    )
+    return { els: [el], end: start + dur, bottom: y + lines * size * 1.55, right: x + Math.min(w, Math.max(...text.split("\n").map((l) => l.length)) * size * 0.5) }
+  }
   const strokes = writeLines(FONT, text, { x, y, w, size }, seed)
   const bottom = strokes.reduce((b, st) => Math.max(b, ...st.map((p) => p[1])), y)
   const right = strokes.reduce((r, st) => Math.max(r, ...st.map((p) => p[0])), x)
+  const raw = strokes.reduce((a, st) => a + st.reduce((b, p) => b + p[2], 0), 0) / 1000
+  speed = Math.max(speed, raw / maxDur)
   let t = start
   const els = strokes.map((st, i) => {
     t += (st[0][2] / 1000) / speed // the pause before the pen goes down
@@ -130,7 +149,7 @@ function bubbleOutline(cx: number, cy: number, rx: number, ry: number, tip: [num
 
 function bubble(x: number, y: number, text: string, tail: [number, number] | undefined, at: number, seed: number) {
   const size = 24
-  const words = writing(text, x, y, 320, size * 0.95, at + 0.5, INK, seed, 2.6)
+  const words = writing(text, x, y, 320, size * 0.95, at + 0.5, INK, seed, 2.6, 1.6)
   const w = Math.max(60, words.right - x), h = Math.max(size, words.bottom - y)
   // an oval that holds a w x h block of writing: about 1.3x its half-sizes, plus a margin
   const cx = x + w / 2, cy = y + h / 2 + 2, rx = (w / 2) * 1.28 + 14, ry = (h / 2) * 1.4 + 14
@@ -171,12 +190,12 @@ function render(marks: Mark[], seed: number) {
     } else if (m.type === "bubble") {
       const b = bubble(m.x, m.y, m.text, m.tail, t, seed + i); els.push(...b.els); t = b.end
     } else if (m.type === "write" || m.type === "text") {
-      const size = m.size ?? 22, wr = writing(m.text, m.x, m.y, m.w ?? 600, size, t, m.color ?? INK, seed + i)
+      const size = m.size ?? 22, wr = writing(m.text, m.x, m.y, m.w ?? 600, size, t, m.color ?? INK, seed + i, 2.4, 2.5)
       els.push(...wr.els); t = wr.end
     } else if (m.type === "note") {
       const w = m.w ?? 360, pad = 22, titleSize = 24, size = 17.5
-      const title = m.title ? writing(m.title, m.x + pad, m.y + pad + 4, w - pad * 2, titleSize, t + 0.6, PEN, seed + i, 4) : null
-      const body = writing(m.text, m.x + pad, m.y + pad + (m.title ? titleSize * 2.1 : 4), w - pad * 2, size, (title?.end ?? t + 0.6) + 0.15, PEN, seed + i + 50, 10)
+      const title = m.title ? writing(m.title, m.x + pad, m.y + pad + 4, w - pad * 2, titleSize, t + 0.6, PEN, seed + i, 4, 1.2) : null
+      const body = writing(m.text, m.x + pad, m.y + pad + (m.title ? titleSize * 2.1 : 4), w - pad * 2, size, (title?.end ?? t + 0.6) + 0.15, PEN, seed + i + 50, 10, 2.8)
       const h = body.bottom - m.y + pad + 6 // the paper is as tall as its writing
       cards.push(
         <motion.div key={k} className="absolute rounded-[6px]" style={{ left: m.x, top: m.y, width: w, height: h, background: PAPER,

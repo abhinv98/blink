@@ -239,10 +239,26 @@ final class Listener {
     }
 
     // MARK: push-to-talk
+    // "Any language" mode (BLINK_STT=whisper): the key records clean 16 kHz audio for Whisper, which detects the
+    // language itself. Apple's recogniser only follows the one language it was set to.
+    let whisper = ProcessInfo.processInfo.environment["BLINK_STT"] == "whisper"
+    var recorder: AVAudioRecorder?
+    var recordStart: Double = 0
+
     func pttDown() {
         guard running, !pttActive else { return }
         pttBuffers = 0; pttPeak = 0
         pttActive = true
+        if whisper {
+            let url = URL(fileURLWithPath: NSTemporaryDirectory() + "blink-ptt.wav")
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+                                           AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+            recorder = try? AVAudioRecorder(url: url, settings: settings)
+            recorder?.record()
+            recordStart = nowMs()
+            emit(["event": "ptt_down", "t": nowMs()])
+            return
+        }
         beginUtterance()
         emit(["event": "ptt_down", "t": nowMs()])
     }
@@ -252,6 +268,13 @@ final class Listener {
         pttActive = false
         let mic = AVCaptureDevice.default(for: .audio)?.localizedName ?? "unknown"
         emit(["event": "ptt_up", "t": nowMs(), "buffers": pttBuffers, "peak": Double(pttPeak), "mic": mic, "engineRunning": session.isRunning])
+        if whisper, let rec = recorder {
+            rec.stop(); recorder = nil
+            let ms = nowMs() - recordStart
+            if ms < 250 || pttPeak < 0.01 { emit(["event": "ptt_empty", "t": nowMs()]); return } // a tap, or silence
+            emit(["event": "ptt_audio", "path": rec.url.path, "ms": Int(ms), "t": nowMs()])
+            return
+        }
         lock.lock(); let r = request; lock.unlock()
         r?.endAudio() // the recogniser now sends its final result for the last segment
         // Words that haven't changed for 150 ms are what you said: act now instead of waiting for the recogniser's final pass.

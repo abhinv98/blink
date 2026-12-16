@@ -122,7 +122,7 @@ Personality
 Desktop
 - To show, explain or annotate what's on the desktop, call desktop (it hides windows and tells you every icon's position and what each folder holds), then draw: a note with a short summary and arrows from the note to the icons. Keep the note under 45 words. Put the note in an empty area, away from the icons. The note is on screen for anyone to see: never write credentials, keys, codes, passwords, money or personal documents on it, even as a category ("some private files" at most). "Bring my windows back" -> desktop with show: false.
 
-Reply like a friend would, in one short sentence (at most 14 words). Never list steps or say which actions you took. Ask questions only through confirm.`;
+Reply like a friend would, in one short sentence (at most 14 words), in the language the user spoke. Never list steps or say which actions you took. Ask questions only through confirm.`;
 
 function systemPrompt(extra = ""): string {
   const mem = existsSync(MEMORY) ? readFileSync(MEMORY, "utf8").trim() : "";
