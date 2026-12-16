@@ -17,7 +17,7 @@
 <body>
   <header class="top">
     <a class="brand" href="#top" aria-label="Blink, home"><img src="logo.svg" alt="" width="46" height="22"><span>blink</span></a>
-    <nav class="top-links" aria-label="Main"><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
+    <nav class="top-links" aria-label="Main"><a href="#why">Why</a><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
   </header>
 
   <!-- Blink's own island narrates the page as you scroll -->
@@ -25,15 +25,30 @@
 
   <main id="top">
     <section class="hero" aria-labelledby="hero-h" data-guide="Hold ⌥ and say it">
-      <svg class="hero-mark" viewBox="0 0 1000 480" aria-hidden="true" preserveAspectRatio="xMinYMid slice">
-        <rect width="1000" height="480" rx="240" fill="#f6e016"/>
-        <path class="lash" d="M300 205 Q500 355 700 205" fill="none" stroke="#0d2a1c" stroke-width="30" stroke-linecap="round"/>
-        <path class="lash lash-hairs" d="M362 268 L336 320 M500 292 L500 350 M638 268 L664 320" fill="none" stroke="#0d2a1c" stroke-width="26" stroke-linecap="round"/>
+      <!-- Blink's eye: closed until you point at it, then it opens and follows you -->
+      <svg class="hero-mark" id="eye" viewBox="0 0 1000 480" aria-hidden="true" preserveAspectRatio="xMinYMid slice">
+        <defs><clipPath id="eye-clip"><path id="eye-shape" d="M300 205 Q500 355 700 205 Q500 355 300 205Z"/></clipPath></defs>
+        <rect class="eye-hit" width="1000" height="480" rx="240" fill="#f6e016"/>
+        <g clip-path="url(#eye-clip)"><circle id="iris" cx="500" cy="205" r="74" fill="#0d2a1c"/><circle id="glint" cx="524" cy="182" r="16" fill="#f6e016"/></g>
+        <path id="lid-bottom" d="M300 205 Q500 355 700 205" fill="none" stroke="#0d2a1c" stroke-width="30" stroke-linecap="round"/>
+        <path id="lid-top" d="M300 205 Q500 355 700 205" fill="none" stroke="#0d2a1c" stroke-width="30" stroke-linecap="round"/>
+        <path id="lashes" d="M400 261 L380 310 M500 280 L500 335 M600 261 L620 310" fill="none" stroke="#0d2a1c" stroke-width="26" stroke-linecap="round"/>
       </svg>
       <div class="hero-text">
         <h1 id="hero-h">Say it.<br>It's done.</h1>
         <p class="hero-sub">Blink is open-source voice control for the Mac, by GroundUP. Hold a key, say what you want, let go. Tabs, apps, links and find on page happen in under a third of a second.</p>
         <a class="pill-btn" href="https://github.com/abhinv98/blink">Get Blink on GitHub</a>
+      </div>
+    </section>
+
+    <section class="why" id="why" aria-labelledby="why-h" data-guide="Why it's public">
+      <h2 id="why-h">Fast shouldn't mean costly</h2>
+      <div class="why-text">
+        <p class="lead">Blink is the setup I've been running on my own Mac for a while. I never planned to make it public.</p>
+        <p>Then computer use became the new benchmark for how capable and how efficient a model is, and doing it well started to mean a plan from $100 a month. I'm putting Blink out to show it doesn't have to cost that much.</p>
+        <p>The plan is to make it one of the fastest computer-use setups there is, at prices well under OpenAI's. It's Mac only today; a Windows version is in the works and will be released here too.</p>
+        <p>If you want fast, cheap computer use too, build it with me. Ideas, bug reports, benchmark runs and pull requests are all welcome.</p>
+        <a class="pill-btn" href="https://github.com/abhinv98/blink">Contribute on GitHub</a>
       </div>
     </section>
 
@@ -98,7 +113,7 @@
         <div class="stage s2"><p class="dur">About 2 s</p><p class="clause">Claude Haiku: most other things, reading the screen's structure, not a video of it.</p></div>
         <div class="stage s3"><p class="dur">About 4.5 s</p><p class="clause">Claude Sonnet: planning, writing and anything it has to look at.</p></div>
       </div>
-      <p class="how-note">Typical end-to-end times from our runs. The bar is to scale. Speech is recognised on the Mac, in any language, and Claude answers in the language you spoke.</p>
+      <p class="how-note">Typical end-to-end times from our runs; the widths follow the times, with the shortest drawn wide enough to read. Speech is recognised on the Mac, in any language, and Claude answers in the language you spoke.</p>
     </section>
 
     <section class="proof" id="proof" aria-labelledby="proof-h" data-guide="Every number has a source">
@@ -120,8 +135,9 @@
     <section class="faq" aria-labelledby="faq-h" data-guide="Fair questions">
       <h2 id="faq-h">Fair questions</h2>
       <dl>
-        <div><dt>Is it free?</dt><dd>Blink is MIT-licensed. It runs on your own Anthropic API key, so you pay Anthropic for the Claude commands you use: a typical one is about $0.003, instant ones nothing.</dd></div>
-        <div><dt>Why not my Claude subscription?</dt><dd>Anthropic doesn't let third-party apps sign in with a Claude.ai account, so Blink uses the API like any other app built on Claude.</dd></div>
+        <div><dt>Is it free?</dt><dd>Blink is MIT-licensed, and instant commands cost nothing. The thinking is done by Claude, either on your own Anthropic API key (a typical command is about $0.003) or through the Claude app on your Claude plan.</dd></div>
+        <div><dt>Can I use my Claude plan?</dt><dd>Yes, through the Claude app for Mac. Setup finds it and adds Blink's tools to it: you give Claude the task, it runs on your plan, and Blink does the work on screen by reading windows as text instead of screenshots, so it uses less of your limits. Spoken commands that need thinking still use an API key, because Anthropic doesn't let other apps sign in with a Claude account.</dd></div>
+        <div><dt>Windows?</dt><dd>Not yet. Blink is Mac only for now; a Windows version is in the works and will be released here.</dd></div>
         <div><dt>What leaves my Mac?</dt><dd>Never your voice: speech is recognised on the Mac. A Claude command sends your words and what it needs to act, like the front app, tab titles and page text, or a window screenshot when it has to look. Instant commands send nothing.</dd></div>
         <div><dt>Where is it weaker than Skydive?</dt><dd>Anything that needs eyes. It got stuck on neal.fun's rotation and nested stop-sign levels, and drag-heavy apps are hard for it. Skydive is also quicker to open a link while you're still talking.</dd></div>
         <div><dt>Can it do something I didn't want?</dt><dd>It asks out loud before sending, deleting, buying or quitting, never types into a terminal, stays out of private apps unless you name them, and stops the moment you say “stop”.</dd></div>
@@ -131,7 +147,7 @@
     <section class="start" id="start" aria-labelledby="start-h" data-guide="Your turn">
       <div class="start-text">
         <h2 id="start-h">Your turn.</h2>
-        <p>Paste the commands in Terminal. Setup asks for your API key and how you want to talk, then a sketched tour shows you where to speak. Needs macOS 14+, Node 23.6+ and Apple's command line tools.</p>
+        <p>Paste the commands in Terminal. Setup connects Blink to the Claude app if you have it, asks for an API key and how you want to talk, then a sketched tour shows you where to speak. Needs macOS 14+, Node 23.6+ and Apple's command line tools.</p>
       </div>
       <div class="dialog" data-ui role="group" aria-labelledby="dlg-h">
         <p class="dlg-title" id="dlg-h">Install Blink</p>

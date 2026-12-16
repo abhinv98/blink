@@ -174,3 +174,52 @@ function count(el) {
   });
   render();
 })();
+
+// The eye in the hero: opens when you point at it, follows the pointer anywhere on the page,
+// and closes a moment after you move away (or after a tap on a phone).
+(() => {
+  const svg = document.getElementById("eye");
+  if (!svg) return;
+  const $ = (id) => document.getElementById(id);
+  const shape = $("eye-shape"), top = $("lid-top"), bottom = $("lid-bottom"), lashes = $("lashes"), iris = $("iris"), glint = $("glint");
+  const L = [300, 205], R = [700, 205], LOW = 355, HIGH = 30; // the lid curves' end points and control heights
+  let open = 0, want = 0, look = [500, 205], at = [500, 205], running = false, closing;
+  const q = (t, cy) => [(1 - t) ** 2 * L[0] + 2 * (1 - t) * t * 500 + t * t * R[0], (1 - t) ** 2 * L[1] + 2 * (1 - t) * t * cy + t * t * R[1]];
+  function paint() {
+    const cy = LOW + (HIGH - LOW) * open;
+    top.setAttribute("d", `M${L} Q500 ${cy} ${R}`);
+    shape.setAttribute("d", `M${L} Q500 ${cy} ${R} Q500 ${LOW} ${L}Z`);
+    // Lashes hang down from the closed lid and stand up from the open one
+    const dir = open < 0.5 ? 1 : -1, len = 52 * Math.abs(2 * open - 1);
+    lashes.setAttribute("d", [0.25, 0.5, 0.75].map((t) => {
+      const [x, y] = q(t, cy), dx = 2 * (1 - t) * (500 - L[0]) + 2 * t * (R[0] - 500), dy = 2 * (1 - t) * (cy - L[1]) + 2 * t * (R[1] - cy);
+      const n = Math.hypot(dx, dy), nx = (-dy / n) * dir, ny = (dx / n) * dir;
+      return `M${x.toFixed(1)} ${y.toFixed(1)} L${(x + nx * len).toFixed(1)} ${(y + ny * len).toFixed(1)}`;
+    }).join(" "));
+    const midTop = q(0.5, cy)[1], midLow = q(0.5, LOW)[1], cyEye = (midTop + midLow) / 2;
+    at = [at[0] + (look[0] - at[0]) * 0.18, at[1] + (look[1] - at[1]) * 0.18];
+    const ix = Math.max(400, Math.min(600, at[0])), iy = Math.max(cyEye - 30, Math.min(cyEye + 30, at[1]));
+    iris.setAttribute("cx", ix); iris.setAttribute("cy", iy);
+    glint.setAttribute("cx", ix + 24); glint.setAttribute("cy", iy - 24);
+  }
+  function frame() {
+    open += (want - open) * (reduced ? 1 : 0.2);
+    if (Math.abs(want - open) < 0.002) open = want;
+    paint();
+    if (open !== want || open > 0) requestAnimationFrame(frame); else running = false;
+  }
+  const kick = () => { if (!running) { running = true; requestAnimationFrame(frame); } };
+  // Where the pointer is, in the eye's own coordinates, pulled in toward the centre
+  addEventListener("pointermove", (e) => {
+    if (!want && !open) return;
+    const m = svg.getScreenCTM(); if (!m) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const dx = p.x - 500, dy = p.y - 205, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 400);
+    look = [500 + (dx / d) * 100 * k, 205 + (dy / d) * 40 * k];
+  }, { passive: true });
+  const hit = svg.querySelector(".eye-hit");
+  hit.addEventListener("pointerenter", () => { clearTimeout(closing); want = 1; kick(); });
+  hit.addEventListener("pointerleave", () => { clearTimeout(closing); closing = setTimeout(() => { want = 0; look = [500, 205]; kick(); }, 1500); });
+  hit.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; clearTimeout(closing); want = 1; kick(); closing = setTimeout(() => { want = 0; kick(); }, 2500); });
+  paint();
+})();

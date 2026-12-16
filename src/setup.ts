@@ -1,7 +1,8 @@
 // `npm run setup`: checks the Mac, builds the native helper, stores your API key in the Keychain
 // and saves your settings to ~/.blink/config.json. Run it again any time to change something.
 import { BLINK_HOME, CONFIG_FILE, KEYCHAIN, PTT_KEYS, readConfig, keychainKey } from "./config.ts";
-import { existsSync, mkdirSync, writeFileSync, createWriteStream, renameSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, createWriteStream, renameSync, readFileSync, copyFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { WHISPER_MODEL, WHISPER_MODEL_URL, whisperBinary } from "./whisper.ts";
 import { execFileSync, spawn } from "node:child_process";
@@ -33,10 +34,38 @@ if (!existsSync("bin/blinkd")) {
   execFileSync("sh", ["scripts/build-native.sh"], { stdio: "inherit" });
 }
 
-// 2. Claude
+// 2. The Claude desktop app: Blink can lend it its Mac tools, so it runs tasks on your Claude plan instead of API credits
+const CLAUDE_APP = ["/Applications/Claude.app", path.join(homedir(), "Applications/Claude.app")].find((p) => existsSync(p));
+const CLAUDE_CONFIG = path.join(homedir(), "Library/Application Support/Claude/claude_desktop_config.json");
+let viaClaudeApp = false;
+if (CLAUDE_APP) {
+  let cfg: { mcpServers?: Record<string, unknown> } = {};
+  try { if (existsSync(CLAUDE_CONFIG)) cfg = JSON.parse(readFileSync(CLAUDE_CONFIG, "utf8")); } catch { cfg = {}; }
+  const already = !!cfg.mcpServers?.blink;
+  console.log(`Found the Claude app. Blink can add its Mac tools to it: you type (or dictate) a task in Claude, Claude plans it on your
+Claude plan, and Blink does it on screen by reading windows as text instead of screenshots, which is faster and uses less of your limits.`);
+  if ((await ask(already ? "It's connected. Keep it? (y/n)" : "Connect Blink to the Claude app? (y/n)", "y")).toLowerCase().startsWith("y")) {
+    const entry = { command: process.execPath, args: [path.resolve("src/mcp.ts")] };
+    if (JSON.stringify(cfg.mcpServers?.blink) !== JSON.stringify(entry)) {
+      if (existsSync(CLAUDE_CONFIG)) copyFileSync(CLAUDE_CONFIG, CLAUDE_CONFIG + ".before-blink");
+      cfg.mcpServers = { ...cfg.mcpServers, blink: entry };
+      mkdirSync(path.dirname(CLAUDE_CONFIG), { recursive: true });
+      writeFileSync(CLAUDE_CONFIG, JSON.stringify(cfg, null, 2) + "\n");
+      console.log("Added. Quit and reopen Claude; it will ask for Accessibility the first time Blink acts. (Old config kept as .before-blink)");
+    }
+    viaClaudeApp = true;
+  } else if (already) {
+    copyFileSync(CLAUDE_CONFIG, CLAUDE_CONFIG + ".before-blink");
+    delete cfg.mcpServers!.blink;
+    writeFileSync(CLAUDE_CONFIG, JSON.stringify(cfg, null, 2) + "\n");
+    console.log("Removed Blink from the Claude app.");
+  }
+}
+
+// 3. Claude by voice
 const old = readConfig();
 const haveKey = !!keychainKey();
-console.log(`\nBlink uses Claude through the Anthropic API. Create a key at https://platform.claude.com/settings/keys`);
+console.log(`\nVoice commands that need thinking use Claude through the Anthropic API. Create a key at https://platform.claude.com/settings/keys${viaClaudeApp ? "\n(Optional now: press Enter to skip and use the Claude app for those instead.)" : ""}`);
 const key = await ask(haveKey ? "API key (Enter keeps the one saved)" : "API key (starts with sk-ant-)");
 if (key && key !== "") {
   const r = await fetch("https://api.anthropic.com/v1/models?limit=1", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } }).catch(() => undefined);
@@ -46,9 +75,9 @@ if (key && key !== "") {
   sec.stdin.end(`add-generic-password -U -s ${KEYCHAIN.service} -a ${KEYCHAIN.account} -w ${key}\n`);
   await new Promise((res) => sec.on("exit", res));
   console.log(keychainKey() === key ? "Key checked and saved to your Keychain." : "Couldn't save the key to the Keychain.");
-} else if (!haveKey) { console.log("No key, so only the built-in commands will work (no Claude)."); }
+} else if (!haveKey) { console.log(viaClaudeApp ? "No key: voice runs the built-in commands, and the Claude app does the rest." : "No key, so only the built-in commands will work (no Claude)."); }
 
-// 3. Settings
+// 4. Settings
 console.log("\nHow should Blink listen?");
 const mode = await pick("Choose", { ptt: "Hold a key while you talk (recommended)", wake: "Always listening, acts only on \"Blink, …\"", always: "Always listening, acts on everything" }, old.BLINK_MODE ?? "ptt");
 let ptt = old.BLINK_PTT_KEYCODE ?? "61";

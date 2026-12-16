@@ -418,9 +418,10 @@ export class Agent {
     }
   }
 
-  start() {
+  // Blink's tools: used by its own Claude session, and served to other MCP clients by src/mcp.ts
+  tools() {
     const app = z.string().optional().describe("App name; omit for the frontmost app");
-    const tools = [
+    return [
       tool("do", "Run a sequence of actions in order, in one call. Stops at the first failure and reports every result.",
         { steps: z.array(Step).min(1), done: z.boolean().describe("true if these steps complete the user's command") },
         async ({ steps, done }) => {
@@ -624,6 +625,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           return text(results.join("\n"));
         })]),
     ];
+  }
+
+  start() {
+    const tools = this.tools();
     const server = createSdkMcpServer({ name: "mac", version: "0.2.0", tools });
     this.gen = {};
     const gen = this.gen;
