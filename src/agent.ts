@@ -357,7 +357,7 @@ export class Agent {
       case "set_value": return this.native.call("set_value", { ref: s.ref, text: s.text ?? "", ...tag });
       case "type": this.native.hud(this.label(`Type “${(s.text ?? "").slice(0, 30)}”`), "agent"); return this.native.call("type", { text: s.text ?? "", app: s.app, ...tag });
       case "key": this.native.hud(this.label(`Press ${s.combo}`), "agent"); return this.native.call("key", { combo: s.combo, app: s.app, ...tag });
-      case "open_app": this.native.hud(this.label(`Open ${s.name}${s.profile ? ` (${s.profile})` : ""}`), "agent"); return this.native.call("open_app", { name: s.name, profile: s.profile, ...tag });
+      case "open_app": this.native.hud(this.label(`Open ${s.name}${s.profile ? ` (${s.profile})` : ""}`), "agent"); return this.native.call("open_app", { name: s.name, profile: s.profile, profileName: s.profile ? chromeProfiles().find((p) => p.dir === s.profile)?.name : undefined, ...tag });
       case "open_url": this.native.hud(this.label(`Open ${s.url}`), "agent"); return this.native.call("open_url", { url: s.url, app: s.app, ...tag });
       case "applescript":
         if (/do shell script/i.test(s.source ?? "") && process.env.BLINK_ALLOW_SHELL !== "1") return { id: 0, ok: false, ms: 0, error: "shell commands are disabled" };

@@ -212,7 +212,7 @@ async function run(h: Heard) {
         if (profile) label = label.replace("Google Chrome", `Chrome (${profile.name})`);
       }
       const at = performance.now();
-      const r = DRY ? { id: 0, ok: true, ms: 0 } : await native.call("open_app", { name: app, profile: profile?.dir });
+      const r = DRY ? { id: 0, ok: true, ms: 0 } : await native.call("open_app", { name: app, profile: profile?.dir, profileName: profile?.name });
       steps.push({ action: "open_app", target: app, at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
     }
     await new Promise((r) => setTimeout(r, 700)); // new windows appear

@@ -36,17 +36,22 @@ await eyes.ready;
 
 const audits = () => existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
 const results: Record<string, unknown>[] = [];
+let win = ""; // the one Chrome window the whole run uses
 const todo = tasks.filter((t) => !only || only.has(t.id));
 for (const [i, t] of todo.entries()) {
   // never push the Mac over: wait (up to 2 minutes) for memory and disk to recover before opening another window
   for (let w = 0; w < 24 && lowOnRoom(); w++) { if (w === 0) console.log(`   waiting: Mac short on room ${JSON.stringify(resources())}`); await sleep(5000); }
   const host = new URL(t.web).hostname.replace(/^www\./, "");
-  let win = "";
-  for (let tries = 0; tries < 3 && !win; tries++) { // a busy Chrome sometimes times out the script: wait and retry
-    try { win = osa(`tell application "Google Chrome"\nset w to make new window\nset URL of active tab of w to "${t.web}"\nactivate\nreturn id of w\nend tell`); }
-    catch { await sleep(5000); }
+  // every task runs in the same one window: its tab is pointed at the task's site
+  let ready = false;
+  for (let tries = 0; tries < 3 && !ready; tries++) { // a busy Chrome sometimes times out the script: wait and retry
+    try {
+      if (!win) win = osa(`tell application "Google Chrome"\nset w to make new window\nreturn id of w\nend tell`);
+      osa(`tell application "Google Chrome"\nset w to (first window whose id is ${win})\nset URL of active tab of w to "${t.web}"\nset index of w to 1\nactivate\nend tell`);
+      ready = true;
+    } catch { win = ""; await sleep(5000); }
   }
-  if (!win) { console.log(`${i + 1}/${todo.length} skipped ${t.id}: Chrome didn't open a window (harness, not Blink)`); continue; }
+  if (!ready) { console.log(`${i + 1}/${todo.length} skipped ${t.id}: Chrome didn't respond (harness, not Blink)`); continue; }
   await sleep(2500);
   const n0 = audits().length;
   const started = Date.now();
@@ -68,8 +73,8 @@ for (const [i, t] of todo.entries()) {
   results.push(r);
   console.log(`${i + 1}/${todo.length} ${verdict.success ? "✓" : "✗"} ${t.id} ${r.seconds}s $${Number(r.costUsd).toFixed(4)} mem ${resources().memFreePct}%  ${String(a.result ?? "").slice(0, 90)}`);
   writeFileSync(process.env.WV_OUT ?? "bench/webvoyager-results.json", JSON.stringify(results, null, 1));
-  } finally { // the task's window always goes, whatever happened
-    try { osa(`tell application "Google Chrome" to close (every window whose id is ${win})`); } catch {}
+  } finally { // tabs the task opened go; the window and its first tab stay for the next task
+    try { osa(`tell application "Google Chrome"\nset w to (first window whose id is ${win})\nrepeat while (count of tabs of w) > 1\nclose last tab of w\nend repeat\nend tell`); } catch {}
   }
   await sleep(800);
 }
@@ -78,6 +83,7 @@ const ok = results.filter((r) => r.success).length;
 const secs = results.map((r) => Number(r.seconds)).sort((x, y) => x - y);
 const cost = results.reduce((s, r) => s + Number(r.costUsd), 0);
 console.log(`\nWebVoyager subset: ${ok}/${results.length} (${Math.round((100 * ok) / results.length)}%) · median ${secs[Math.floor(secs.length / 2)]}s · mean $${(cost / results.length).toFixed(4)}/task · total $${cost.toFixed(3)}`);
+try { if (win) osa(`tell application "Google Chrome" to close (every window whose id is ${win})`); } catch {}
 blink.stdin.end(); eyes.close();
 process.exit(0);
 

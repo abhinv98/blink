@@ -917,7 +917,18 @@ func handle(_ msg: [String: Any]) {
             name = def.deletingPathExtension().lastPathComponent
         }
         if let profile = msg["profile"] as? String, !profile.isEmpty {
-            // A Chromium profile opens as its own window: open -na "<app>" --args --profile-directory=<dir>
+            // A window of that profile already open is brought forward (Chrome titles its windows "… - <profile name>"),
+            // instead of opening yet another window.
+            if let pname = msg["profileName"] as? String, !pname.isEmpty, let app = runningApp(name) {
+                let wins = (axAttr(prepared(app), kAXWindowsAttribute) as? [AXUIElement]) ?? []
+                if let win = wins.first(where: { (axString($0, kAXTitleAttribute) ?? "").lowercased().hasSuffix(" - \(pname.lowercased())") }) {
+                    AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+                    app.activate(options: [])
+                    reply(["name": app.localizedName ?? name, "profile": profile, "reused": true]); return
+                }
+            }
+            // otherwise a Chromium profile opens as its own window: open -na "<app>" --args --profile-directory=<dir>
             let appName = findAppURL(name)?.deletingPathExtension().lastPathComponent ?? name
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             p.arguments = ["-na", appName, "--args", "--profile-directory=\(profile)"]

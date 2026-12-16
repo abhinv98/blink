@@ -108,18 +108,38 @@ const STICKERS: Record<string, { d: string; fill?: string; width?: number; color
   ],
 }
 
+// A comic speech bubble: one hand-drawn oval whose outline runs out to the tail tip and back, so bubble and
+// tail are a single shape (no box, no seam), filled white, the words written inside by hand.
+function bubbleOutline(cx: number, cy: number, rx: number, ry: number, tip: [number, number]) {
+  const toward = Math.atan2(tip[1] - cy, tip[0] - cx), gap = 0.24 // half the tail's width where it leaves the oval
+  const n = 64
+  const pts: [number, number][] = []
+  for (let k = 0; k <= n; k++) {
+    const a = toward + gap + (k / n) * (Math.PI * 2 - 2 * gap)
+    const wob = 1 + Math.sin(k * 0.55 + 0.4) * 0.012 // a slow waver, like a hand, not a zigzag
+    pts.push([cx + Math.cos(a) * rx * wob, cy + Math.sin(a) * ry * wob])
+  }
+  // a smooth curve through the points (each point is a control, the midpoints are on the curve)
+  const f = (p: number[]) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`
+  let d = `M${f(pts[0])}`
+  for (let k = 1; k < pts.length - 1; k++) d += ` Q${f(pts[k])} ${f([(pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2])}`
+  d += ` L${f(pts[pts.length - 1])}`
+  const bend = (p: number[], q: number[], pull: number) => f([(p[0] + q[0]) / 2 + (q[1] - p[1]) * pull, (p[1] + q[1]) / 2 - (q[0] - p[0]) * pull])
+  return `${d} Q${bend(pts[pts.length - 1], tip, 0.12)} ${f(tip)} Q${bend(tip, pts[0], 0.12)} ${f(pts[0])}`
+}
+
 function bubble(x: number, y: number, text: string, tail: [number, number] | undefined, at: number, seed: number) {
   const size = 24
-  const words = writing(text, x + 22, y + size * 0.62, 340, size * 0.95, at + 0.55, INK, seed, 2.6)
-  const w = Math.max(100, words.right - x + 24), h = Math.max(size * 2.2, words.bottom - y + size * 0.5)
-  const tx = tail ? tail[0] : x - 30, ty = tail ? tail[1] : y + h + 40
-  const outline = sketchRect(x, y, w, h, 22)
-  const bx = x + Math.min(w * 0.3, 60), tailD = `M${bx},${y + h - 1} Q${(bx + tx) / 2 + 6},${(y + h + ty) / 2} ${tx},${ty} Q${bx + 20},${y + h + 8} ${bx + 26},${y + h - 1}`
+  const words = writing(text, x, y, 320, size * 0.95, at + 0.5, INK, seed, 2.6)
+  const w = Math.max(60, words.right - x), h = Math.max(size, words.bottom - y)
+  // an oval that holds a w x h block of writing: about 1.3x its half-sizes, plus a margin
+  const cx = x + w / 2, cy = y + h / 2 + 2, rx = (w / 2) * 1.28 + 14, ry = (h / 2) * 1.4 + 14
+  const tip: [number, number] = tail ?? [cx - rx * 0.6, cy + ry + 34]
+  const d = bubbleOutline(cx, cy, rx, ry, tip)
   return {
     els: [
-      <motion.path key="bf" d={outline + " Z"} fill="#ffffff" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: at + 0.25, duration: 0.25 }} />,
-      <Ink key="tail" d={tailD} at={at + 0.35} dur={0.25} fill="#ffffff" />,
-      <Ink key="bo" d={outline} at={at} dur={0.5} />,
+      <motion.path key="bf" d={d + " Z"} fill="#ffffff" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: at + 0.3, duration: 0.25 }} />,
+      <Ink key="bo" d={d + " Z"} at={at} dur={0.55} edge={false} width={2.8} />,
       ...words.els,
     ],
     end: words.end,
