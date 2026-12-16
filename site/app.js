@@ -37,7 +37,7 @@ function plan(text) {
 async function perform(b, text, p, w) {
   b.draw({ clear: true });
   if (p.kind === "pout") {
-    b.draw({ ttl: 9000, items: [{ type: "sticker", name: "pout", say: "boohoo", x: Math.max(20, w / 2 - 190), y: 18, size: 92 }] });
+    b.draw({ ttl: 9000, items: [{ type: "sticker", name: "pout", say: "boohoo", x: Math.max(20, w / 2 - 170), y: 92, size: 96 }] });
     b.hud({ text, state: "command" }); await sleep(1600);
     b.hud({ text: p.reply, state: "done" }); return;
   }
@@ -49,7 +49,7 @@ async function perform(b, text, p, w) {
   await sleep(700);
   b.hud({ text: "x", state: "agent" });
   if (p.kind === "draw") {
-    const y = 60;
+    const y = 100;
     b.draw({ ttl: 12000, items: [
       { type: "bubble", x: 30, y: y + 6, text: "Browser" },
       { type: "arrow", from: [150, y + 26], to: [w / 2 - 70, y + 26], bend: 0.05 },
