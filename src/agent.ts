@@ -7,7 +7,8 @@ import type { Native, Reply } from "./native.ts";
 import type { Focus } from "./focus.ts";
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { handwrite } from "./handwriting.ts";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, statSync, statfsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,10 +17,21 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CANVAS_HTML = path.join(HERE, "..", "native", "canvas.html");
 const MEMORY = path.join(homedir(), ".blink", "memory.md");
 export const DRY = process.env.BLINK_DRY === "1";
+// Past this many prompt tokens a conversation is replaced by a fresh one (see Agent.rollover).
+const ROLLOVER_TOKENS = Number(process.env.BLINK_ROLLOVER_TOKENS ?? 30000);
 export const FAST_MODEL = process.env.BLINK_MODEL ?? "claude-haiku-5-5";
 export const SMART_MODEL = process.env.BLINK_SMART_MODEL ?? "claude-sonnet-5-5";
 
 // Planning, writing, multi-part and multi-tab requests go to the stronger model; quick actions stay on the fast one.
+// How much room the Mac has: memory (macOS's own "percent available") and free disk. Swap needs disk, so both matter.
+export function resources(): { memFreePct: number; diskFreeGB: number } {
+  let memFreePct = 100, diskFreeGB = 100;
+  try { memFreePct = Number(execFileSync("sysctl", ["-n", "kern.memorystatus_level"]).toString().trim()) || 100; } catch {}
+  try { const st = statfsSync(homedir()); diskFreeGB = Math.round((st.bavail * st.bsize) / 1e8) / 10; } catch {}
+  return { memFreePct, diskFreeGB };
+}
+export const lowOnRoom = (r = resources()) => r.memFreePct < 15 || r.diskFreeGB < 2;
+
 // Work split across apps at once: the main agent only delegates (cheap model); helpers do the looking.
 export const PARALLEL = /\b(same time|simultaneous\w*|parallel|side by side|both|two browsers)\b/i;
 
@@ -69,6 +81,9 @@ Act fast
 - Do the whole command in ONE \`do\` call whenever you can, every step in order; set done: true on the call that completes it.
 - Prefer: switch_tab / open_app for what is open; open_url with app = the browser in use (one call per tab); key for shortcuts; applescript for scriptable apps; snapshot refs with press / set_value; find_text to locate visible text (it boxes matches on screen); type last.
 - read_page reads a page (it waits for the page to load); after opening pages, read only what you need.
+- Finding facts on a site: use the site's own search, open the most relevant result and read it. Before saying you couldn't find something, try a second route (another search term, the site's menus, a filter). Quote numbers, names and prices exactly as the page shows them.
+- Interstitials (cookie banners, "click to continue", "continue shopping", a plain "I'm human" checkbox) are clicked through without asking. Real CAPTCHA puzzles on real sites (pick images, type distorted text) are not solved: ask the user to do that one step.
+- Reuse what's open: switch to an existing tab of the same page instead of opening another, and don't leave duplicate tabs behind.
 - For a Chrome profile, call chrome_profiles and pass the profile dir to open_app. If they ask to open Chrome without saying which profile and there is more than one, ask which with confirm (name up to four profiles), then open the one they pick.
 - "Side by side" means tile with the apps in order.
 - Steps with app act on that app in the background without moving the cursor.
@@ -211,7 +226,7 @@ export class Agent {
   name: string; // shown on its ghost cursor; helpers are named after their app
   app?: string; // a helper works only in this app
   shots = new Map<string, { x: number; y: number; scale: number; w: number; h: number; wx: number; wy: number }>(); // wx, wy: the window's origin // the last look at each app: image pixels -> screen points
-  helpers = new Map<string, { agent: Agent; ready: Promise<number> }>();
+  helpers = new Map<string, { agent: Agent; ready: Promise<number>; idle?: ReturnType<typeof setTimeout> }>();
   askedProfile = false; // this command already asked which Chrome profile
   constructor(native: Native, focus: Focus, opts: { name?: string; app?: string } = {}) {
     this.native = native; this.focus = focus; this.name = opts.name ?? "blink"; this.app = opts.app;
@@ -301,6 +316,10 @@ export class Agent {
       h = { agent, ready: agent.warm() };
       this.helpers.set(key, h);
     }
+    // each helper is its own Claude process (~200 MB): one that sits idle for 2 minutes is closed
+    clearTimeout(h.idle);
+    const entry = h;
+    entry.idle = setTimeout(() => { if (!entry.agent.busy) { entry.agent.close(); this.helpers.delete(key); } }, 120_000);
     return h;
   }
 
@@ -583,6 +602,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
       ...(this.app ? [] : [tool("parallel", "Do two or three tasks at the same time, each in its own app (e.g. Google Chrome and Opera GX) by its own helper. Opens each url, puts the windows side by side so the user can watch, and waits for all of them. Write each task as a full instruction to the helper.",
         { tasks: z.array(z.object({ app: z.string(), url: z.string().optional(), task: z.string() })).min(2).max(3) },
         async ({ tasks }) => {
+          const room = resources();
+          if (lowOnRoom(room)) return text({ ok: false, error: `The Mac is short on room (${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free). Don't start helpers or open windows: tell the user, and suggest closing tabs or apps first.` });
           this.native.hud(`Splitting into ${tasks.length} helpers`, "agent");
           const helpers = tasks.map((t) => this.helper(t.app)); // start their sessions while the windows open
           if (!DRY) {
@@ -597,14 +618,19 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. ${t.url ? `${t.url} is already open in ${t.app}'s front window, side by side with the other helper's window: don't open it again. ` : ""}Work only in ${t.app}; pass app: "${t.app}" to every tool. Start with look. Be quick: act on what you see, batch clicks, and stop after about 3 minutes if it's a game. Another helper works in the other window at the same time: never touch it.)`, { currentApp: t.app }, hard);
             (this.stats.helpers ??= []).push({ app: t.app, model: helpers[i].agent.model, ms: Math.round(performance.now() - began), costUsd: st.costUsd ?? 0,
               looks: st.trace.looks.length, steps: st.steps, ok: st.ok });
+            this.helper(t.app); // restarts its idle clock now that it's done
             return `${t.app}: ${st.ok ? "" : "(failed) "}${st.result ?? ""}`;
           }));
           return text(results.join("\n"));
         })]),
     ];
     const server = createSdkMcpServer({ name: "mac", version: "0.2.0", tools });
-    this.q = query({
-      prompt: this.messages(),
+    this.gen = {};
+    const gen = this.gen;
+    this.costSoFar = 0;
+    this.contextTokens = 0;
+    const q = query({
+      prompt: this.messages(gen),
       options: {
         model: this.model,
         systemPrompt: systemPrompt(),
@@ -621,7 +647,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", MAX_THINKING_TOKENS: "0" },
       },
     });
-    void this.read();
+    this.q = q;
+    void this.read(q);
   }
 
   // Starts the session process and caches the prompt before the first real command.
@@ -632,8 +659,30 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     return performance.now() - t;
   }
 
-  private async *messages(): AsyncGenerator<SDKUserMessage> {
-    while (true) {
+  // The current conversation. Replacing it ends the old one's input, which closes that Claude process.
+  private gen = {};
+  ready: Promise<unknown> = Promise.resolve();
+  contextTokens = 0; // the largest prompt this conversation has sent
+
+  // Starts a fresh conversation (warm, in the background) once this one has grown large: every later request
+  // would otherwise pay to resend all of it, and switching models would re-cache all of it.
+  private rollover() {
+    if (this.busy || this.canvasOpen) return;
+    const wake = this.wake;
+    this.gen = {};
+    wake?.();
+    this.warming = true;
+    this.start();
+    this.ready = this.warm().catch(() => 0);
+    this.mark("fresh conversation");
+  }
+
+  // Ends this agent's Claude process (idle helpers).
+  close() { const wake = this.wake; this.gen = {}; wake?.(); this.closed = true; }
+  closed = false;
+
+  private async *messages(gen: object): AsyncGenerator<SDKUserMessage> {
+    while (gen === this.gen) {
       const next = this.pending.shift();
       if (next) { yield next; continue; }
       await new Promise<void>((resolve) => (this.wake = resolve));
@@ -641,13 +690,16 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     }
   }
 
-  private async read() {
+  private async read(q: Query) {
     try {
-      for await (const m of this.q) {
+      for await (const m of q) {
+        if (q !== this.q) continue; // an old conversation winding down
         if (m.type === "stream_event") {
           const ev = m.event;
           if (ev.type === "message_start") {
             this.stats.modelCalls++;
+            const u = ev.message.usage;
+            this.contextTokens = Math.max(this.contextTokens, (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
             if (this.stats.ttftMs === undefined) this.stats.ttftMs = m.ttft_ms;
             if (!this.warming) this.stats.trace.calls.push({ at: Math.round(performance.now() - this.sentAt), ttft: m.ttft_ms });
             this.mark(`model call ${this.stats.modelCalls} (ttft ${m.ttft_ms ?? "?"}ms)`);
@@ -686,9 +738,11 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           this.busy = false;
           this.finishTurn?.(this.stats);
           this.finishTurn = null;
+          if (!this.warming && this.contextTokens > ROLLOVER_TOKENS) setTimeout(() => this.rollover(), 50);
         }
       }
     } catch (err) {
+      if (q !== this.q || this.closed) return;
       this.busy = false;
       this.finishTurn?.({ ...this.stats, ok: false, result: String(err) });
       this.finishTurn = null;
@@ -699,6 +753,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
 
   // Sends one command. A command still running is interrupted first (barge-in).
   async send(command: string, ctx: Context = {}, smart = false): Promise<TurnStats> {
+    if (!this.warming) await this.ready; // a fresh conversation still warming up
     if (this.busy) {
       // Barge-in: stop the running turn and let its result arrive before starting the next,
       // so the old result can't be mistaken for the new one.

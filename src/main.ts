@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
-import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY } from "./agent.ts";
+import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom } from "./agent.ts";
 import { Focus } from "./focus.ts";
 
 const args = new Set(process.argv.slice(2));
@@ -59,6 +59,8 @@ if (USE_AGENT) {
   const warmMs = await agent.warm();
   console.log(dim(`Claude session warm in ${sec(warmMs)}`));
 }
+
+{ const room = resources(); if (lowOnRoom(room)) console.log(`⚠ The Mac is short on room: ${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free. Blink will reuse windows and won't start parallel helpers until there's more.`); }
 
 // ---------- app-aware snapshot, taken while you are still talking ----------
 let appNames: string[] = [];
@@ -125,6 +127,8 @@ async function situation(text: string, front: string): Promise<string> {
     lines.push(`Browser in use: ${browser}. Open tabs (front window):\n${list.join("\n")}`);
   } else if (browser) lines.push(`Browser in use: ${browser}`);
   lines.push(`Time: ${new Date().toLocaleString()}`);
+  const room = resources();
+  if (lowOnRoom(room)) lines.push(`The Mac is short on room (${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free): reuse open tabs and windows, open nothing extra, and mention it if a task needs more.`);
   return lines.join("\n");
 }
 
@@ -144,6 +148,7 @@ type Audit = {
 };
 function writeAudit(a: Audit) { appendFileSync(LOG, JSON.stringify(a) + "\n"); }
 
+const GAVE_UP = /\b(I|we) (couldn'?t|could not|can'?t find|cannot find|wasn'?t able|was unable|didn'?t find|did not find|can'?t (see|get|tell))\b|\bno (results|matches?) (for|found)\b/i
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
 const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 
@@ -297,7 +302,15 @@ async function run(h: Heard) {
   const delegating = PARALLEL.test(h.text) && (h.text.match(/\b(chrome|opera|safari|arc|firefox|brave|edge|finder|notes|slack)\b/gi) ?? []).length >= 2;
   const smart = (needsSmart(h.text) && !delegating && !desktop) || agent.canvasOpen; // desktop notes: the quick model writes them fine
   const sentPerf = performance.now();
-  const s = await agent.send(h.text, { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop }, smart);
+  let s = await agent.send(h.text, { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop }, smart);
+  // The quick model gave up: one more go on the stronger model, told to try harder. Costs more only when it's needed.
+  if (!smart && !me.superseded && GAVE_UP.test(s.result ?? "")) {
+    console.log(dim(`   quick model gave up ("${String(s.result).slice(0, 60)}…"); trying again on the stronger model`));
+    const first = s;
+    s = await agent.send(`${h.text}\n\n(First try ended with: "${String(first.result).slice(0, 300)}". Try harder: use the site's search, open the most relevant page and read it, try a second route before giving up.)`,
+      { currentApp: target, situation: situ }, true);
+    s = { ...s, costUsd: (s.costUsd ?? 0) + (first.costUsd ?? 0), modelCalls: s.modelCalls + first.modelCalls, waitedForUserMs: s.waitedForUserMs + first.waitedForUserMs };
+  }
   const end = performance.now();
   const actionsDone = s.actionsDoneAt ?? end;
   const afterStopped = Math.round(Date.now() - (end - actionsDone) - stopped - s.waitedForUserMs);

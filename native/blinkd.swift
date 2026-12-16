@@ -842,6 +842,48 @@ func tile(_ apps: [NSRunningApplication]) -> String? {
     return nil
 }
 
+
+// Finds a tab already on this page (same host and path) in a browser that takes AppleScript, and shows it.
+// Runs osascript with a short deadline: a busy browser must never stall Blink.
+func reuseTab(app: String, url: URL) -> String? {
+    let name: String
+    switch app.lowercased() {
+    case let n where n.contains("chrome"): name = "Google Chrome"
+    case let n where n.contains("brave"): name = "Brave Browser"
+    case let n where n.contains("edge"): name = "Microsoft Edge"
+    default: return nil
+    }
+    guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").first != nil || name != "Google Chrome",
+          let host = url.host?.replacingOccurrences(of: "www.", with: "") else { return nil }
+    let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let script = """
+    tell application "\(name)"
+      repeat with w in windows
+        set i to 0
+        repeat with t in tabs of w
+          set i to i + 1
+          set u to URL of t
+          if u contains "\(host)" and (\(path.isEmpty ? "true" : "u contains \"\(path)\"")) then
+            set active tab index of w to i
+            set index of w to 1
+            activate
+            return u
+          end if
+        end repeat
+      end repeat
+    end tell
+    return ""
+    """
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-e", script]
+    let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+    guard (try? p.run()) != nil else { return nil }
+    let deadline = Date().addingTimeInterval(1.5)
+    while p.isRunning && Date() < deadline { usleep(20_000) }
+    if p.isRunning { p.terminate(); return nil }
+    let found = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return found.isEmpty ? nil : found
+}
+
 func handle(_ msg: [String: Any]) {
     let id = msg["id"] ?? NSNull()
     let cmd = msg["cmd"] as? String ?? ""
@@ -898,6 +940,8 @@ func handle(_ msg: [String: Any]) {
         reply(["name": app.localizedName ?? "", "quit": app.terminate()])
     case "open_url":
         guard let s = msg["url"] as? String, let url = URL(string: s.contains("://") ? s : "https://" + s) else { reply(error: "bad url"); return }
+        // A tab already showing this page is brought forward instead of opening a duplicate (scriptable Chromium browsers).
+        if let a = msg["app"] as? String, let tab = reuseTab(app: a, url: url) { reply(["url": url.absoluteString, "app": a, "reused": tab]); return }
         if let a = msg["app"] as? String, !a.isEmpty, let appURL = runningApp(a)?.bundleURL ?? findAppURL(a) {
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, err in
                 if let err { reply(error: "\(err.localizedDescription)") } else { reply(["url": url.absoluteString, "app": appURL.lastPathComponent]) }

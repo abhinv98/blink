@@ -7,6 +7,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { Native } from "../src/native.ts";
+import { resources, lowOnRoom } from "../src/agent.ts";
 
 const PER_SITE = Number(process.argv[2] ?? 2);
 const DATA = process.argv[3] ?? `${process.env.HOME}/blink-research/webvoyager`;
@@ -37,6 +38,8 @@ const audits = () => existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").fil
 const results: Record<string, unknown>[] = [];
 const todo = tasks.filter((t) => !only || only.has(t.id));
 for (const [i, t] of todo.entries()) {
+  // never push the Mac over: wait (up to 2 minutes) for memory and disk to recover before opening another window
+  for (let w = 0; w < 24 && lowOnRoom(); w++) { if (w === 0) console.log(`   waiting: Mac short on room ${JSON.stringify(resources())}`); await sleep(5000); }
   const host = new URL(t.web).hostname.replace(/^www\./, "");
   let win = "";
   for (let tries = 0; tries < 3 && !win; tries++) { // a busy Chrome sometimes times out the script: wait and retry
@@ -55,6 +58,7 @@ for (const [i, t] of todo.entries()) {
     await sleep(500);
     if (Date.now() - started > 240_000) { blink.stdin.write("stop\n"); await sleep(3000); a = audits()[n0] ?? { ok: false, result: "timed out after 4 minutes", t: { afterStoppedMs: 240000 } }; break; }
   }
+  try {
   const shot = await eyes.call("window_shot", { app: "Google Chrome", maxWidth: 1100 });
   const ref = refFor(t);
   const verdict = await judge(t, ref?.ans ?? "(none)", String(a.result ?? ""), shot.ok ? String(shot.path) : undefined);
@@ -62,9 +66,11 @@ for (const [i, t] of todo.entries()) {
     seconds: Math.round((a.t?.afterStoppedMs ?? Date.now() - started) / 100) / 10, costUsd: a.costUsd ?? 0, model: a.model, path: a.path,
     modelCalls: a.modelCalls, steps: a.steps?.length ?? 0, looks: a.looks?.length ?? 0 };
   results.push(r);
-  console.log(`${i + 1}/${todo.length} ${verdict.success ? "✓" : "✗"} ${t.id} ${r.seconds}s $${Number(r.costUsd).toFixed(4)}  ${String(a.result ?? "").slice(0, 90)}`);
+  console.log(`${i + 1}/${todo.length} ${verdict.success ? "✓" : "✗"} ${t.id} ${r.seconds}s $${Number(r.costUsd).toFixed(4)} mem ${resources().memFreePct}%  ${String(a.result ?? "").slice(0, 90)}`);
   writeFileSync(process.env.WV_OUT ?? "bench/webvoyager-results.json", JSON.stringify(results, null, 1));
-  try { osa(`tell application "Google Chrome" to close (every window whose id is ${win})`); } catch {}
+  } finally { // the task's window always goes, whatever happened
+    try { osa(`tell application "Google Chrome" to close (every window whose id is ${win})`); } catch {}
+  }
   await sleep(800);
 }
 
