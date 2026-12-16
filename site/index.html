@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blink: talk to your Mac, it does it</title>
+  <meta name="description" content="Blink is open-source voice control for macOS, presented by GroundUP. Measured against OpenAI Skydive, action by action.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top" aria-label="Blink, home"><img src="logo.svg" alt="" width="46" height="20"><span>blink</span><small>by GroundUP</small></a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#speed">Speed</a>
+      <a href="#proof">Benchmarks</a>
+      <a href="#questions">Questions</a>
+      <a class="btn btn-small" href="https://github.com/abhinv98/blink">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-text">
+        <h1>Talk to your Mac. It does it.</h1>
+        <p class="lead">Blink is open-source voice control for macOS, presented by GroundUP. Hold a key, say what you want, let go. Commands it knows, like switching tabs or opening a link, finish in under a third of a second.</p>
+        <a class="btn" href="https://github.com/abhinv98/blink">Get it on GitHub</a>
+      </div>
+      <div class="stage" id="stage" aria-label="Blink running commands on a Wikipedia page">
+        <div class="menubar" data-ui><span class="mb-app">Safari</span><span>File</span><span>Edit</span><span>View</span><span>History</span><span>Window</span><span>Help</span><span class="mb-right">Tue 10:42</span></div>
+        <div class="browser" data-ui>
+          <div class="tabs"><span class="tab on">Mowgli – Wikipedia</span><span class="tab">Issues · anthropics/claude-code</span><span class="tab">Flights to Goa</span></div>
+          <article class="page">
+            <p class="page-title">Mowgli</p>
+            <p>Mowgli is a fictional character and the protagonist of <a id="kipling-link" href="https://en.wikipedia.org/wiki/Rudyard_Kipling">Rudyard Kipling</a>'s <i>The Jungle Book</i> stories. He is a feral boy from the Pench area in Seoni, India.</p>
+            <p>Kipling's Mowgli stories first appeared in magazines in 1893 and 1894.</p>
+          </article>
+        </div>
+        <iframe id="hero-isle" class="isle" src="overlay.html" title="Blink's island and marks, running commands" tabindex="-1"></iframe>
+        <p class="stage-caption" id="hero-caption">"find kipling on this page" · 0.8 s · no model</p>
+      </div>
+    </section>
+
+    <section class="try" id="try" aria-labelledby="try-h">
+      <h2 id="try-h" class="sr-only">Try a command</h2>
+      <label class="sr-only" for="cmd">Type a command for Blink</label>
+      <div class="cmd-line" data-ui><input id="cmd" value="go back to the github tab" autocomplete="off" spellcheck="false"><span class="caret" aria-hidden="true"></span></div>
+      <div class="answer">
+        <iframe id="try-isle" class="isle isle-try" src="overlay.html" title="Blink's island, answering your command" tabindex="-1"></iframe>
+        <dl class="result" data-ui id="result">
+          <div><dt>Path</dt><dd id="r-path">Instant command, no model</dd></div>
+          <div><dt>Measured</dt><dd id="r-time">0.07 to 0.30 s</dd></div>
+          <div><dt>Cost</dt><dd id="r-cost">Free</dd></div>
+        </dl>
+      </div>
+      <div class="examples" aria-label="More commands to try">
+        <button type="button" data-cmd="command f for jungle on this page">command f for jungle on this page</button>
+        <button type="button" data-cmd="draw how a web request reaches a database">draw how a web request reaches a database</button>
+        <button type="button" data-cmd="come on blink, that was bad">come on blink, that was bad</button>
+      </div>
+    </section>
+
+    <section class="reel" aria-labelledby="reel-h">
+      <div class="reel-text">
+        <h2 id="reel-h">Two browsers, one voice</h2>
+        <p>Recorded on a Mac mini. One spoken command: Chrome plays neal.fun's "I'm Not a Robot" while Opera GX passes a handwriting captcha, both at once, side by side.</p>
+      </div>
+      <figure class="reel-media shutter">
+        <video src="media/parallel.mp4" poster="media/parallel-poster.jpg" autoplay muted loop playsinline width="1280" height="584" aria-label="Blink playing a browser game in Chrome while writing a captcha by hand in Opera GX"></video>
+      </figure>
+    </section>
+
+    <section class="speed" id="speed" aria-labelledby="speed-h">
+      <div class="speed-head">
+        <p class="big-figure">0.07 s</p>
+        <h2 id="speed-h">back to an open tab</h2>
+        <p class="speed-note">Skydive took 2.5 s for the same thing. Each pair is one kind of action: Skydive timed from Theo's live demo video, frame by frame, from the end of the sentence to the action done; Blink on the same kind of action in our benchmark. Shorter is faster. Skydive wins the last two.</p>
+      </div>
+      <div class="bars" data-ui role="img" aria-label="Seconds per action, Skydive against Blink. Back to a tab: 2.5 against 0.3. Switch app: 1.5 against 0.16. Find on page: 4.7 against 0.96. Zoom: 2.4 against 0.01. Open a link by name: about 0 against 0.24. Find and highlight messages: 3.3 against 5.4.">
+        <div class="pair"><div class="bar sky" style="--h:2.5" data-v="2.5 s"></div><div class="bar blink" style="--h:0.30" data-v="0.30 s"></div><span>back to a tab</span></div>
+        <div class="pair"><div class="bar sky" style="--h:1.5" data-v="1.5 s"></div><div class="bar blink" style="--h:0.16" data-v="0.16 s"></div><span>switch app</span></div>
+        <div class="pair"><div class="bar sky" style="--h:4.7" data-v="4.7 s"></div><div class="bar blink" style="--h:0.96" data-v="0.96 s"></div><span>find on page</span></div>
+        <div class="pair"><div class="bar sky" style="--h:2.4" data-v="2.4 s"></div><div class="bar blink" style="--h:0.01" data-v="0.01 s"></div><span>zoom</span></div>
+        <div class="pair"><div class="bar sky" style="--h:0.04" data-v="≈0 s"></div><div class="bar blink" style="--h:0.24" data-v="0.24 s"></div><span>open a link by name</span></div>
+        <div class="pair"><div class="bar sky" style="--h:3.3" data-v="3.3 s"></div><div class="bar blink" style="--h:5.4" data-v="5.4 s"></div><span>find and highlight</span></div>
+      </div>
+      <p class="legend"><span class="key sky"></span>Skydive <span class="key blink"></span>Blink · seconds · <a href="https://youtu.be/UJMrCTgJi0I">Theo's demo</a> · <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">method and raw numbers</a></p>
+    </section>
+
+    <section class="how" id="how" aria-labelledby="how-h">
+      <div class="how-steps">
+        <h2 id="how-h">How it works</h2>
+        <div class="step" data-state="listen"><p class="step-line">First, hold a key and talk.</p><p>Speech is recognised on your Mac: Apple's recogniser for one language, or whisper.cpp for any language, worked out on its own. Your voice never leaves the machine.</p></div>
+        <div class="step" data-state="instant"><p class="step-line">Most commands never reach a model.</p><p>Tabs, apps, links, find on page and shortcuts go straight through macOS Accessibility. Free, and usually under 300 ms.</p></div>
+        <div class="step" data-state="think"><p class="step-line">When it has to think, Claude does.</p><p>Claude Haiku for quick jobs, Sonnet for planning and pictures. It reads the screen's structure, draws what it finds right on the screen, and asks before it sends anything.</p></div>
+      </div>
+      <div class="how-stage"><iframe id="how-isle" class="isle isle-how" src="overlay.html" title="Blink's island and sketches, showing each step" tabindex="-1"></iframe></div>
+    </section>
+
+    <section class="proof" id="proof" aria-labelledby="proof-h">
+      <div class="board">
+        <div class="tile tile-head"><h2 id="proof-h">Tested, with sources</h2><p>Our numbers are from our own runs on one Mac mini. Theirs are as published.</p></div>
+        <div class="tile"><p class="mark">8 of 8</p><p>forensic checks passed on captchastrophe's handwriting test, first try. Skydive needed a retry in Theo's demo. We tuned the pen against the test's <a href="https://github.com/pc-style/captchastrophe">open-source judge</a>.</p></div>
+        <figure class="tile tile-img"><img src="media/handwriting.jpg" alt="Blink writing 'I'm not a robot' by hand with the mouse in the captcha" width="620" height="340" loading="lazy"><figcaption>Writing it by hand, mouse only</figcaption></figure>
+        <div class="tile"><p class="mark">Level 6</p><p>on neal.fun's "I'm Not a Robot", from level 1: the level Skydive reached in Theo's demo. Another run, picking up there, reached level 9.</p></div>
+        <div class="tile"><p class="mark">8 of 11</p><p>live-site <a href="https://github.com/MinorJerry/WebVoyager">WebVoyager</a> tasks passed on the current build: the first 11 of a 26-task subset, median 16 s and $0.04 a task. The full run is still to come.</p></div>
+        <div class="tile"><p class="mark">87% · 68.6%</p><p>OpenAI Operator on WebVoyager: self-reported, then in an <a href="https://arxiv.org/abs/2603.29020">independent re-run</a>. Not the same task set as ours.</p></div>
+        <figure class="tile tile-img"><img src="media/tic-tac-toe.jpg" alt="Blink winning tic-tac-toe on level 6 of neal.fun's robot game" width="440" height="600" loading="lazy"><figcaption>Level 6, won</figcaption></figure>
+        <div class="tile"><p class="mark">About 2 min</p><p>per task for Skydive on OSWorld 2.1, the only benchmark <a href="https://the-decoder.com/openai-launches-skydive-to-let-chatgpt-control-computers-via-live-video/">OpenAI published</a>. No per-action times.</p></div>
+        <div class="tile"><p class="mark">59.1%</p><p>the original WebVoyager agent (GPT-4V), from the <a href="https://arxiv.org/abs/2401.13919">benchmark's paper</a>, for a sense of the scale.</p></div>
+        <div class="tile"><p class="mark">0.8 s · Spanish</p><p>to hear a Spanish command and tell which language it was, on the Mac with whisper.cpp. Hindi took 3.8 s on a cold start. Nothing is sent anywhere to hear you.</p></div>
+        <div class="tile"><p class="mark">$0.003</p><p>a typical Blink command on Claude Haiku; instant commands cost nothing. Skydive comes with ChatGPT Pro, from $100 a month, and counts against <a href="https://www.orcarouter.ai/blog/openai-skydive-gpt-6-1-terra">5 to 25 hours a week</a>.</p></div>
+      </div>
+    </section>
+
+    <section class="faq" id="questions" aria-labelledby="faq-h">
+      <div class="faq-list" role="tablist" aria-labelledby="faq-h">
+        <h2 id="faq-h" class="faq-h">Questions</h2>
+        <button role="tab" aria-selected="true" data-a="0">Is it really faster than Skydive?</button>
+        <button role="tab" aria-selected="false" data-a="1">What does it cost?</button>
+        <button role="tab" aria-selected="false" data-a="2">Can I use my Claude subscription?</button>
+        <button role="tab" aria-selected="false" data-a="3">Does it work in my language?</button>
+        <button role="tab" aria-selected="false" data-a="4">What leaves my Mac?</button>
+        <button role="tab" aria-selected="false" data-a="5">What can't it do yet?</button>
+        <button role="tab" aria-selected="false" data-a="6">Is it safe to let it drive?</button>
+      </div>
+      <div class="faq-pane" aria-live="polite">
+        <p class="answer-text" data-a="0">At what it can do through macOS's own structure (tabs, apps, links, find on page) yes: 5 to 30 times faster in our measurements. Skydive is better at anything visual, and often starts acting while you are still talking.</p>
+        <p class="answer-text" data-a="1" hidden>Blink is free and open source. Claude is pay-per-use with your own Anthropic API key: instant commands cost nothing and a typical Claude command about $0.003 on Haiku. Skydive comes with ChatGPT Pro, from $100 a month.</p>
+        <p class="answer-text" data-a="2" hidden>No. Anthropic doesn't allow third-party apps to sign in with a Claude.ai account, so Blink uses an API key from the Anthropic Console, like any other app built on Claude.</p>
+        <p class="answer-text" data-a="3" hidden>Yes. Choose "any language" in setup and whisper.cpp, running on your Mac, works out which language you spoke. Claude answers in the same language.</p>
+        <p class="answer-text" data-a="4" hidden>Your voice never does. When a command needs Claude, Blink sends your words and what Claude needs to act: the front app, tab titles, and the current page's text when it's relevant.</p>
+        <p class="answer-text" data-a="5" hidden>Fine visual puzzles (it got stuck on neal.fun's rotation and nested stop-sign levels), drag-heavy apps, and anything outside macOS. It's early software, and the benchmark lists every failure.</p>
+        <p class="answer-text" data-a="6" hidden>It asks before sending, deleting, buying or quitting, never types into a terminal, won't open private apps unless you name them, and refuses the mouse and keyboard while the screen is locked.</p>
+      </div>
+    </section>
+
+    <section class="cta" aria-labelledby="cta-h">
+      <div class="cta-text">
+        <h2 id="cta-h">Your turn.</h2>
+        <p>Clone it, run setup, hold the key. A sketched tour shows you around the first time. Needs macOS 14 or later, Node 23.6+, Apple's command line tools and an Anthropic API key.</p>
+      </div>
+      <div class="dialog" data-ui role="group" aria-labelledby="dlg-h">
+        <p class="dlg-title" id="dlg-h">Set up Blink</p>
+        <label class="dlg-field">Push-to-talk key<input id="ptt" value="Right Option"></label>
+        <div class="seg" role="radiogroup" aria-label="Speech">
+          <button type="button" role="radio" aria-checked="true" data-stt="en">English</button>
+          <button type="button" role="radio" aria-checked="false" data-stt="any">Any language</button>
+        </div>
+        <pre><code id="install">git clone https://github.com/abhinv98/blink
+cd blink && npm install && npm run setup</code></pre>
+        <button type="button" class="btn dlg-go" id="copy">Copy the install commands</button>
+        <p class="dlg-after" id="copied" aria-live="polite">Paste them in Terminal. Setup asks for your key and the rest.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Blink, presented by GroundUP</p>
+    <p class="foot-links"><a href="https://github.com/abhinv98/blink">GitHub</a><a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Full benchmark</a><a href="https://github.com/abhinv98/blink/blob/main/README.md">README</a></p>
+    <p class="foot-right">2026 · MIT licence</p>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
