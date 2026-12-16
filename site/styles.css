@@ -173,7 +173,23 @@ section { scroll-margin-top: 72px; }
 .build-label, .build-intro a { color: var(--accent); font-size: var(--step-small); font-weight: 500; }
 .build h3 { font: 300 clamp(1.85rem, 3vw, 3.25rem)/1.07 var(--display); letter-spacing: -0.02em; margin: 14px 0 20px; text-wrap: balance; }
 .build-intro p:not(.build-label) { max-width: 37ch; color: #d5e1d9; }
-.build-intro > a { display: inline-block; margin-top: 26px; }
+/* Keep the external-link mark independent of the font and text underline. */
+.progress a[href^="https://github.com/"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38em;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+.progress a[href^="https://github.com/"]::after {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 13 13 3M4 3h9v9' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.build-intro > a { margin-top: 26px; }
 .checkpoints { margin: 0; padding: 0; list-style: none; }
 .checkpoints li { position: relative; padding: 0 0 1.55em 46px; }
 .checkpoints li:last-child { padding-bottom: 0; }
