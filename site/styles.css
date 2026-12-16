@@ -71,7 +71,7 @@ section { scroll-margin-top: 72px; }
 .screen-bar { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 14px; background: #f1f1f1; border-bottom: 1px solid #e2e2e2; font: 400 13px/1 var(--text); color: #3d3d3d; } /* taste-skill-ignore: inside a data-ui fragment */
 .dots { display: flex; gap: 7px; } .dots i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .dots i + i { background: #febc2e; } .dots i + i + i { background: #28c840; }
 .screen-url { flex: 1; max-width: 340px; margin: 0 auto; padding: 6px 12px; border-radius: 7px; background: #e4e4e4; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.screen-page { padding: 64px 34px 0; font: 400 15px/1.6 var(--text); color: #202122; }
+.screen-page { padding: 64px 34px 24px; font: 400 15px/1.6 var(--text); color: #202122; }
 .screen-page p + p { margin-top: 12px; }
 .screen-page .screen-title { position: relative; z-index: 2; font: 300 27px/1.2 var(--display); border-bottom: 1px solid #a2a9b1; padding-bottom: 6px; margin-bottom: 14px; } /* taste-skill-ignore: inside a data-ui fragment */
 .screen-page a { color: #3366cc; text-decoration: none; }
