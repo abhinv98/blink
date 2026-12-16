@@ -17,11 +17,16 @@ export function DynamicIsland({ size, halo, children }: { size: IslandSize; halo
   const on = size.w > 0
   return (
     <div className="relative" style={vars}>
-      <motion.div className="halo-bloom absolute left-0 top-0" initial={false}
-        animate={{ ...box, opacity: on ? 0.55 * halo.strength : 0, transition: spring }} />
+      {/* the glow: a rounded shadow on a layer behind the island (the island's mask would clip it) */}
+      <motion.div className="pointer-events-none absolute left-0 top-0" initial={false}
+        style={{ boxShadow: `0 10px 34px rgba(0,0,0,0.42), 0 0 ${14 + 14 * halo.strength}px ${halo.colors[1]}${Math.round(0x40 + 0x50 * halo.strength).toString(16)}, 0 0 ${30 + 20 * halo.strength}px ${halo.colors[2]}33` }}
+        animate={{ ...box, opacity: on ? 1 : 0, transition: spring }} />
       <motion.div
-        className="relative overflow-hidden text-white shadow-[0_10px_40px_rgba(0,0,0,0.45)]"
-        style={{ background: "linear-gradient(180deg, rgba(22,20,34,0.94), rgba(6,6,12,0.95))" }}
+        className="relative overflow-hidden text-white"
+        // The glow is the island's own shadow (shadows follow rounded corners in WebKit; a separate blurred layer
+        // showed square edges). The mask makes WebKit clip the moving blobs to the rounded shape too.
+        style={{ background: "linear-gradient(180deg, rgba(22,20,34,0.94), rgba(6,6,12,0.95))", isolation: "isolate",
+          WebkitMaskImage: "-webkit-radial-gradient(white, black)" }}
         initial={{ width: 0, height: 0, borderRadius: 22, opacity: 0 }}
         animate={{ ...box, opacity: on ? 1 : 0, transition: spring }}
       >

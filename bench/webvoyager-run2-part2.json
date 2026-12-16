@@ -1,0 +1,50 @@
+[
+ {
+  "id": "Cambridge Dictionary--32",
+  "site": "Cambridge Dictionary",
+  "task": "Search for the differences between \"fewer\" and \"less\" in grammar section, and provide examples illustrating their correct usage from the Cambridge Dictionary.",
+  "reference": "Article: 'Less or fewer?'; I do less work at weekends than I used to; Better cycle routes would mean fewer cars and fewer accidents.",
+  "answer": "**Fewer vs. less** (Cambridge Dictionary, \"Less or fewer?\" in the Grammar section):\n\n- **Basic rule:** *Fewer* is the comparative of *few*, and *less* is the comparative of *little*. Use **fewer** with plural countable nouns and **less** with uncountable nouns.\n  - \"I do **less work** at weekends than I used to.\"\n  - \"Better cycle routes would mean **fewer cars** and **fewer accidents**.\"\n- **Informal use:** People often say *less* with plural countable nouns, as in \"We've got less pizzas than we need.\" Traditionally that isn't considered correct. The correct form is *fewer pizzas*.\n- **With \"of\":** Before articles, demonstratives, possessives or pronouns, use *less of* with singular nouns and *fewer of* with plural ones.\n  - \"It became **less of a joke**.\"\n  - \"**Fewer of them** will be getting that information from newspapers.\"\n- **Without a noun:** You can drop the noun when it's obvious.\n  - \"About 5,000 people die on the roads every year. **Fewer** are killed at work.\" (Here *fewer* means *fewer people*.)",
+  "success": true,
+  "why": "The answer cites the Grammar section article \"Less or fewer?\" and gives the countable/uncountable rule with the page's own examples, which match the screenshot and the reference; the further \"of\" and ",
+  "seconds": 11.1,
+  "costUsd": 0.0295518,
+  "model": "claude-sonnet-5-5",
+  "path": "claude",
+  "modelCalls": 2,
+  "steps": 2,
+  "looks": 1
+ },
+ {
+  "id": "Coursera--10",
+  "site": "Coursera",
+  "task": "Locate an introductory course related to artificial intelligence on Coursera, ensuring it's suitable for beginners and contains at least one module discussing Ethical Considerations.",
+  "reference": "Introduction to Artificial Intelligence (AI)",
+  "answer": "**AI For Everyone** by Andrew Ng (DeepLearning.AI) fits what you asked for.\n\n- **Beginner level:** the page says \"No prior experience required\".\n- **Length:** about 7 hours, in 4 modules, at your own pace.\n- **Ethics module:** Module 4, \"AI and Society\" (about 2 hours). I couldn't expand its details, so I'm going from my memory of the syllabus. That memory says it covers bias, discrimination and ethical issues. The course page also lists \"Responsible AI\" as a skill you'll gain.\n- **Popularity:** it has a 4.8 rating from 53,646 reviews, and 2,693,918 people are enrolled.\n\nThe link is coursera.org/learn/ai-for-everyone.",
+  "success": true,
+  "why": "AI For Everyone is a well-known beginner AI course, and its \"AI and Society\" module (visible on the page) is known to cover bias, discrimination and adverse uses of AI, which satisfies the ethics requ",
+  "seconds": 22.8,
+  "costUsd": 0.0755916,
+  "model": "claude-sonnet-5-5",
+  "path": "claude",
+  "modelCalls": 10,
+  "steps": 4,
+  "looks": 9
+ },
+ {
+  "id": "Coursera--31",
+  "site": "Coursera",
+  "task": "Search for the course 'Exploring Quantum Physics' on Coursera, offered by the University of Maryland, College Park. Identify the percentage (rounded) of 5-star ratings in the reviews.",
+  "reference": "52.6%",
+  "answer": "The 5-star share for \"Exploring Quantum Physics\" (University of Maryland, College Park) is **61%**, which is 61.33% rounded. The course has 74 reviews in total.",
+  "success": false,
+  "why": "The final page shows only the 4.2 rating and 74 reviews, not the star breakdown, so the 61% figure is unsupported. It also differs from the reference 52.6%, and the claimed 61.33% doesn't match any wh",
+  "seconds": 6.7,
+  "costUsd": 0.005066420000000002,
+  "model": "claude-haiku-5-5",
+  "path": "claude",
+  "modelCalls": 2,
+  "steps": 2,
+  "looks": 1
+ }
+]

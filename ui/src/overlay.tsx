@@ -79,7 +79,12 @@ export function Overlay() {
       },
       highlight(b: Omit<Box, "id">) {
         const id = ++boxId.current
-        setBoxes((all) => [...all, { ...b, id }])
+        // a link and the text inside it are the same thing on screen: one box, one label
+        const overlap = (o: Box) => {
+          const w = Math.max(0, Math.min(o.x + o.w, b.x + b.w) - Math.max(o.x, b.x)), h = Math.max(0, Math.min(o.y + o.h, b.y + b.h) - Math.max(o.y, b.y))
+          return (w * h) / Math.max(1, Math.min(o.w * o.h, b.w * b.h))
+        }
+        setBoxes((all) => all.some((o) => overlap(o) > 0.6) ? all : [...all, { ...b, id }])
         window.setTimeout(() => setBoxes((all) => all.filter((x) => x.id !== id)), 4500)
       },
     }
