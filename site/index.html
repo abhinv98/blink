@@ -138,19 +138,19 @@
     </section>
 
     <section class="speed" id="speed" aria-labelledby="speed-h" data-guide="Timed on a Mac mini">
-      <h2 id="speed-h">Measured, not claimed</h2>
+      <h2 id="speed-h">How fast is Blink?</h2>
       <div class="tile tile-a"><p class="fig"><span data-count="0.07" data-dec="2">0.07</span> s</p><p class="cap">median for an instant command like “back to the GitHub tab”. Skydive took 2.5 s for that in Theo's live demo.</p></div>
       <div class="tile tile-b"><p class="fig"><span data-count="30" data-dec="0">30</span>×</p><p class="cap">faster at its best: tabs, apps, zoom and find on page were 5 to 30 times quicker</p></div>
-      <div class="tile tile-c"><p class="fig">$<span data-count="0.003" data-dec="3">0.003</span></p><p class="cap">a typical Claude command. Instant ones cost nothing.</p></div>
+      <div class="tile tile-c"><p class="fig">$<span data-count="0.003" data-dec="3">0.003</span></p><p class="cap">median cost for a Claude Haiku command in our tests. Built-in commands have no model fee.</p></div>
       <div class="ledger">
-        <p class="ledger-h">Action by action. Skydive is timed frame by frame from <a href="https://youtu.be/UJMrCTgJi0I">Theo's live demo</a>; Blink on the same kind of action. Skydive wins two of them. <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Method and raw numbers</a></p>
+        <p class="ledger-h">We timed three runs of typed Blink commands on a Mac mini, excluding speech recognition. We timed similar Skydive actions frame by frame from <a href="https://youtu.be/UJMrCTgJi0I">Theo’s live demo</a>. <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Method and raw numbers</a></p>
         <table>
           <thead><tr><th scope="col">Action</th><th scope="col">Skydive</th><th scope="col">Blink</th></tr></thead>
           <tbody>
             <tr><td>Back to an open tab</td><td>2.5 s</td><td class="win">0.07–0.30 s</td></tr>
             <tr><td>Switch to an app</td><td>1.5 s</td><td class="win">0.01–0.16 s</td></tr>
             <tr><td>Find on page</td><td>4.7–6.3 s</td><td class="win">0.8–1.0 s</td></tr>
-            <tr><td>Zoom</td><td>2.4 s</td><td class="win">0.01 s</td></tr>
+            <tr><td>Zoom out</td><td>2.4 s with mute</td><td>0.01 s for zoom only</td></tr>
             <tr><td>Open a link by name</td><td class="win">≈0 s, acts while you talk</td><td>0.24 s</td></tr>
             <tr><td>Find and highlight messages</td><td class="win">3.3 s</td><td>3.8–5.4 s</td></tr>
           </tbody>
@@ -173,7 +173,7 @@
         <div class="stage s2"><p class="dur">About 2 s</p><p class="clause">Claude Haiku: most other things, reading the screen's structure, not a video of it.</p></div>
         <div class="stage s3"><p class="dur">About 4.5 s</p><p class="clause">Claude Sonnet: planning, writing and anything it has to look at.</p></div>
       </div>
-      <p class="how-note">Typical end-to-end times from our runs; the widths follow the times, with the shortest drawn wide enough to read. Choose “Any language” in setup to use whisper.cpp for speech recognition on your Mac.</p>
+      <p class="how-note">These are typical times from our runs. We widened the shortest bar to fit the text. Choose “Any language” in setup to use whisper.cpp for speech recognition on your Mac.</p>
     </section>
 
     <section class="proof" id="proof" aria-labelledby="proof-h" data-guide="Every number has a source">
@@ -200,14 +200,15 @@
         <div id="claude"><dt>Do I need a Claude API key?</dt><dd>Only for spoken requests that need Claude. If you connect Blink to the Claude app for Mac, you can also give tasks to Claude there using your existing plan. Blink reads the interface through macOS Accessibility and can act on the result.</dd></div>
         <div id="requirements"><dt>How do I install Blink?</dt><dd>On macOS 14 or later, install Node.js 23.6 or later and Apple’s Command Line Tools. Run the <a href="#start">setup commands</a> in Terminal and grant the requested Accessibility, Microphone and Speech Recognition permissions. Windows support is planned.</dd></div>
         <div id="privacy"><dt>What data leaves my Mac?</dt><dd>For local transcription, choose “Any language” to use whisper.cpp. Apple’s recognizer runs on-device when supported. When a task needs Claude, Blink can send the transcript, app and tab names, page text or a window screenshot.</dd></div>
-        <div><dt>Where is it weaker than Skydive?</dt><dd>Anything that needs eyes. It got stuck on neal.fun's rotation and nested stop-sign levels, and drag-heavy apps are hard for it. Skydive is also quicker to open a link while you're still talking.</dd></div>
-        <div><dt>Can it do something I didn't want?</dt><dd>Yes. Blink asks before recognized sends, deletions and quits, and leaves detected payments to you. Apps can hide or mislabel controls. Watch the island and say “stop” to interrupt.</dd></div>
+        <div id="learning"><dt>Does Blink learn my routines?</dt><dd>Blink currently recognizes a built-in set of commands. Teaching it a custom routine and replaying it without an AI call is a goal for a future release. See <a href="/progress/">what’s available today</a>.</dd></div>
+        <div id="comparison"><dt>How does Blink compare with OpenAI Skydive?</dt><dd>Blink uses macOS Accessibility to read controls and runs common commands locally. In our <a href="#speed">timing comparison</a>, Blink returned to an open tab faster. Skydive could follow a link while the speaker was still talking. Blink struggles with tasks that require precise dragging or visual interpretation.</dd></div>
+        <div id="safety"><dt>Can I stop Blink during a task?</dt><dd>Yes. Say “stop” to interrupt Blink. Blink asks for confirmation when it recognizes a send, delete or quit action and leaves detected payments to you. Apps can hide or mislabel controls. Check the target before confirming.</dd></div>
       </dl>
     </section>
 
     <section class="start" id="start" aria-labelledby="start-h" data-guide="Your turn">
       <div class="start-text">
-        <h2 id="start-h">Your turn.</h2>
+        <h2 id="start-h">Install Blink on your Mac</h2>
         <p>Paste the commands in Terminal. Setup connects Blink to the Claude app if you have it, asks for an API key and how you want to talk, then a sketched tour shows you where to speak. Needs macOS 14+, Node 23.6+ and Apple's command line tools.</p>
       </div>
       <div class="dialog" data-ui role="group" aria-labelledby="dlg-h">
@@ -235,7 +236,7 @@ npm start</code></pre>
     </svg>
     <div class="foot-cols">
       <p class="foot-name">Blink, presented by GroundUP</p>
-      <p class="foot-links"><a href="https://github.com/abhinv98/blink">GitHub</a><a href="https://github.com/abhinv98/blink/blob/main/README.md">README</a><a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Benchmark</a></p>
+      <p class="foot-links"><a href="#faq">FAQ</a><a href="#start">Install</a><a href="https://github.com/abhinv98/blink">GitHub</a><a href="https://github.com/abhinv98/blink/blob/main/README.md">README</a><a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Benchmark</a></p>
       <p class="foot-legal">MIT licence · 2026 · Island from <a href="https://cult-ui.com">cult-ui</a></p>
       <a class="pill-btn pill-small" href="#top">Back to top</a>
     </div>

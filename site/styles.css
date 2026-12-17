@@ -253,7 +253,7 @@ section { scroll-margin-top: 72px; }
 .foot-mark { width: 100%; height: auto; max-height: 34svh; }
 .foot-cols { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap); align-items: center; margin-top: 56px; font-size: var(--step-small); }
 .foot-name { grid-column: 1 / 4; font-weight: 500; }
-.foot-links { grid-column: 4 / 8; display: flex; gap: 24px; }
+.foot-links { grid-column: 4 / 8; display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .foot-legal { grid-column: 8 / 11; }
 .foot .pill-small { grid-column: 11 / -1; justify-self: end; }
 
