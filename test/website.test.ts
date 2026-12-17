@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const site = (file: string) => readFileSync(new URL("../site/" + file, import.meta.url), "utf8");
 const origin = "https://use2blink.dev";
-const pages = ["/", "/progress/"];
+const pages = ["/", "/progress/", "/contact/"];
 
 test("Blink publishes only the primary site URLs for discovery", () => {
   const locations = [...site("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);

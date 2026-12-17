@@ -71,7 +71,7 @@
 (() => {
   const motion = matchMedia("(prefers-reduced-motion: no-preference)");
   const acts = { "#why": "why", "#try": "type", "#speed": "run", "#proof": "stamp",
-    "/progress/": "load", "github.com": "code" };
+    "/contact/": "type", "/progress/": "load", "github.com": "code" };
   for (const link of document.querySelectorAll(".top-links a")) {
     const act = acts[link.hash || (link.hostname === "github.com" ? link.hostname : link.pathname)];
     if (!act) continue;

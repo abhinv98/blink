@@ -314,7 +314,7 @@ section { scroll-margin-top: 72px; }
 
 /* Phone */
 @media (max-width: 760px) {
-  .top-links a:not(:last-child):not([href="/progress/"]) { display: none; }
+  .top-links a:not(:last-child):not([href="/progress/"]):not([href="/contact/"]) { display: none; }
   .guide { display: none; }
   .hero { align-items: start; padding-top: 112px; min-height: 100svh; }
   .hero-mark { top: auto; bottom: -4svh; left: 50%; width: 150vw; transform: translateX(-50%); }
@@ -376,3 +376,5 @@ section { scroll-margin-top: 72px; }
   .js-motion .shutter video { transform: none; transition: none; }
   .guide, #guide-text { transition: none; }
 }
+
+@media(max-width: 445px) { .top-links a:last-child { display: none; } .top-links { gap: 12px; } }
