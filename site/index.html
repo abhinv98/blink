@@ -9,10 +9,65 @@
       location.replace("/progress/" + location.search + (location.hash === "#progress" ? "" : location.hash));
     }
   </script>
-  <title>Blink · Say it. It's done.</title>
-  <meta name="description" content="Blink is open-source voice control for the Mac, by GroundUP. Measured against OpenAI Skydive, action by action.">
-  <meta property="og:title" content="Blink · Say it. It's done.">
-  <meta property="og:description" content="Open-source voice control for the Mac, by GroundUP. Our answer to OpenAI Skydive.">
+  <title>Blink – Open-source voice control for Mac | GroundUP</title>
+  <meta name="description" content="Control your Mac by voice with Blink. Switch tabs, open apps and arrange windows without an AI model. Try the demo, see benchmarks and install from GitHub.">
+  <link rel="canonical" href="https://use2blink.dev/">
+  <meta name="robots" content="max-image-preview:large">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blink">
+  <meta property="og:url" content="https://use2blink.dev/">
+  <meta property="og:title" content="Blink – Open-source voice control for Mac | GroundUP">
+  <meta property="og:description" content="Control your Mac by voice with Blink. Switch tabs, open apps and arrange windows without an AI model. Try the demo, see benchmarks and install from GitHub.">
+  <meta property="og:image" content="https://use2blink.dev/media/blink.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Blink by GroundUP. Open-source voice control for Mac.">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://use2blink.dev/#website",
+        "name": "Blink",
+        "url": "https://use2blink.dev/",
+        "publisher": {
+          "@type": "Organization",
+          "name": "GroundUP"
+        }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://use2blink.dev/#blink",
+        "name": "Blink",
+        "description": "Open-source voice control for macOS. Blink handles common commands locally and can use Claude for more complex tasks.",
+        "url": "https://use2blink.dev/",
+        "codeRepository": "https://github.com/abhinv98/blink",
+        "license": "https://github.com/abhinv98/blink/blob/main/LICENSE",
+        "programmingLanguage": [
+          "TypeScript",
+          "Swift"
+        ],
+        "runtimePlatform": "macOS 14 or later, Node.js 23.6 or later"
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://use2blink.dev/#page",
+        "url": "https://use2blink.dev/",
+        "name": "Blink – Open-source voice control for Mac | GroundUP",
+        "description": "Control your Mac by voice with Blink. Switch tabs, open apps and arrange windows without an AI model. Try the demo, see benchmarks and install from GitHub.",
+        "isPartOf": {
+          "@id": "https://use2blink.dev/#website"
+        },
+        "about": {
+          "@id": "https://use2blink.dev/#blink"
+        },
+        "inLanguage": "en"
+      }
+    ]
+  }
+  </script>
   <meta name="theme-color" content="#f7f7f7">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,7 +97,7 @@
       </svg>
       <div class="hero-text">
         <h1 id="hero-h">Say it.<br>It's done.</h1>
-        <p class="hero-sub">Blink is open-source voice control for the Mac, by GroundUP. Hold a key, say what you want, let go. Tabs, apps, links and find on page happen in under a third of a second.</p>
+        <p class="hero-sub">Blink is open-source voice control for Mac, built by GroundUP. Hold Right Option and say “Go back to the GitHub tab.” Blink switches tabs, opens apps and arranges windows without calling an AI model.</p>
         <a class="pill-btn" href="https://github.com/abhinv98/blink">Get Blink on GitHub</a>
       </div>
     </section>
@@ -60,14 +115,14 @@
     <section class="try" id="try" aria-labelledby="try-h" data-guide="Pick something to say">
       <div class="try-stage">
         <div class="try-pill" aria-hidden="true"></div>
-        <div class="screen" id="screen" data-ui>
+        <div class="screen" id="screen" data-ui data-nosnippet>
           <div class="screen-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="screen-url">en.wikipedia.org/wiki/Mowgli</span></div>
           <article class="screen-page">
             <p class="screen-title">Mowgli</p>
             <p>Mowgli is a fictional character and the protagonist of <a id="kipling-link" href="https://en.wikipedia.org/wiki/Rudyard_Kipling">Rudyard Kipling</a>'s <i>The Jungle Book</i> stories. He is a feral boy from the Pench area in Seoni, India.</p>
             <p>Kipling's Mowgli stories first appeared in magazines in 1893 and 1894, and were collected in <i>The Jungle Book</i> in 1894.</p>
           </article>
-          <iframe id="isle" class="isle" src="overlay.html" title="Blink's island, running the command you picked" tabindex="-1"></iframe>
+          <iframe loading="lazy" id="isle" class="isle" src="overlay.html" title="Blink's island, running the command you picked" tabindex="-1"></iframe>
         </div>
       </div>
       <div class="try-list">
@@ -106,7 +161,7 @@
     <section class="band" aria-labelledby="band-h" data-guide="Doing both at once">
       <h2 id="band-h">Two browsers, one voice</h2>
       <figure class="band-pill shutter">
-        <video src="media/parallel.mp4" poster="media/parallel-poster.jpg" autoplay muted loop playsinline width="1280" height="584" aria-label="Blink playing a browser game in Chrome while writing a captcha by hand in Opera GX"></video>
+        <video src="media/parallel.mp4" poster="media/parallel-poster.jpg" preload="none" muted loop playsinline width="1280" height="584" aria-label="Blink playing a browser game in Chrome while writing a captcha by hand in Opera GX"></video>
       </figure>
       <p class="band-cap">One spoken command, recorded on a Mac mini: Chrome plays neal.fun's “I'm Not a Robot” while Opera GX passes a handwriting captcha, at the same time.</p>
     </section>
@@ -118,7 +173,7 @@
         <div class="stage s2"><p class="dur">About 2 s</p><p class="clause">Claude Haiku: most other things, reading the screen's structure, not a video of it.</p></div>
         <div class="stage s3"><p class="dur">About 4.5 s</p><p class="clause">Claude Sonnet: planning, writing and anything it has to look at.</p></div>
       </div>
-      <p class="how-note">Typical end-to-end times from our runs; the widths follow the times, with the shortest drawn wide enough to read. Speech is recognised on the Mac, in any language, and Claude answers in the language you spoke.</p>
+      <p class="how-note">Typical end-to-end times from our runs; the widths follow the times, with the shortest drawn wide enough to read. Choose “Any language” in setup to use whisper.cpp for speech recognition on your Mac.</p>
     </section>
 
     <section class="proof" id="proof" aria-labelledby="proof-h" data-guide="Every number has a source">
@@ -137,13 +192,14 @@
       </div>
     </section>
 
-    <section class="faq" aria-labelledby="faq-h" data-guide="Fair questions">
-      <h2 id="faq-h">Fair questions</h2>
+    <section class="faq" id="faq" aria-labelledby="faq-h" data-guide="Blink FAQ">
+      <h2 id="faq-h">Blink FAQ</h2>
       <dl>
-        <div><dt>Is it free?</dt><dd>Blink is MIT-licensed, and instant commands cost nothing. The thinking is done by Claude, either on your own Anthropic API key (a typical command is about $0.003) or through the Claude app on your Claude plan.</dd></div>
-        <div><dt>Can I use my Claude plan?</dt><dd>Yes, through the Claude app for Mac. Setup finds it and adds Blink's tools to it: you give Claude the task, it runs on your plan, and Blink does the work on screen by reading windows as text instead of screenshots, so it uses less of your limits. Spoken commands that need thinking still use an API key, because Anthropic doesn't let other apps sign in with a Claude account.</dd></div>
-        <div><dt>Windows?</dt><dd>Not yet. Blink is Mac only for now; a Windows version is in the works and will be released here.</dd></div>
-        <div><dt>What leaves my Mac?</dt><dd>Never your voice: speech is recognised on the Mac. A Claude command sends your words and what it needs to act, like the front app, tab titles and page text, or a window screenshot when it has to look. Instant commands send nothing.</dd></div>
+        <div id="commands"><dt>What can I control by voice on my Mac?</dt><dd>Blink can switch apps and tabs, follow a link by name, find text, type, scroll and arrange windows. Try “Find Kipling on this page” in the <a href="#try">browser demo</a> to see how it highlights matches.</dd></div>
+        <div id="cost"><dt>Is Blink free to use?</dt><dd>Yes. Blink is <a href="https://github.com/abhinv98/blink/blob/main/LICENSE">MIT-licensed</a>. Its built-in commands run without an API key or model fees. Tasks that use Claude can incur API charges or count toward your Claude plan.</dd></div>
+        <div id="claude"><dt>Do I need a Claude API key?</dt><dd>Only for spoken requests that need Claude. If you connect Blink to the Claude app for Mac, you can also give tasks to Claude there using your existing plan. Blink reads the interface through macOS Accessibility and can act on the result.</dd></div>
+        <div id="requirements"><dt>How do I install Blink?</dt><dd>On macOS 14 or later, install Node.js 23.6 or later and Apple’s Command Line Tools. Run the <a href="#start">setup commands</a> in Terminal and grant the requested Accessibility, Microphone and Speech Recognition permissions. Windows support is planned.</dd></div>
+        <div id="privacy"><dt>What data leaves my Mac?</dt><dd>For local transcription, choose “Any language” to use whisper.cpp. Apple’s recognizer runs on-device when supported. When a task needs Claude, Blink can send the transcript, app and tab names, page text or a window screenshot.</dd></div>
         <div><dt>Where is it weaker than Skydive?</dt><dd>Anything that needs eyes. It got stuck on neal.fun's rotation and nested stop-sign levels, and drag-heavy apps are hard for it. Skydive is also quicker to open a link while you're still talking.</dd></div>
         <div><dt>Can it do something I didn't want?</dt><dd>Yes. Blink asks before recognized sends, deletions and quits, and leaves detected payments to you. Apps can hide or mislabel controls. Watch the island and say “stop” to interrupt.</dd></div>
       </dl>
@@ -161,7 +217,10 @@
           <button type="button" role="radio" aria-checked="true" data-stt="en">English</button>
           <button type="button" role="radio" aria-checked="false" data-stt="any">Any language</button>
         </div>
-        <pre><code id="install"></code></pre>
+        <pre><code id="install">git clone https://github.com/abhinv98/blink blink
+cd blink &amp;&amp; npm install
+npm run setup
+npm start</code></pre>
         <button type="button" class="dlg-go" id="copy">Copy the commands</button>
         <p class="dlg-after" id="copied" aria-live="polite">Then hold Right Option and say hello.</p>
       </div>

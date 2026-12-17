@@ -132,9 +132,18 @@ const groups = [
 ];
 groups.forEach((sel) => document.querySelectorAll(sel).forEach((el, i) => { el.classList.add("rise"); el.style.transitionDelay = `${Math.min(i, 5) * 75}ms`; io.observe(el); }));
 document.querySelectorAll(".hero-mark, .stages").forEach((el) => io.observe(el));
-// A clip-path hides the shutter from IntersectionObserver, so watch its section instead
-const shut = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.querySelector(".shutter").classList.add("in"); shut.unobserve(e.target); } }), { threshold: 0.25 });
-document.querySelectorAll(".band").forEach((el) => shut.observe(el));
+// Watch the section because the shutter hides the video until it opens.
+// Defer the 6 MB demo until it is in view and pause it offscreen.
+const demo = document.querySelector(".band video");
+const visibility = new IntersectionObserver(([entry]) => {
+  if (entry.intersectionRatio >= 0.1) {
+    demo.closest(".shutter").classList.add("in");
+    demo.play().catch(() => { demo.controls = true; });
+  } else {
+    demo.pause();
+  }
+}, { threshold: 0.1 });
+visibility.observe(demo.closest(".band"));
 
 // On narrow screens the demo window keeps its real size and is scaled to fit
 (() => {

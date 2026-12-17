@@ -1,0 +1,8 @@
+{
+  "headers": [
+    {
+      "source": "/overlay.html",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 Voice control for your Mac, presented by GroundUP. Hold a key, say what you want, let go, and Blink does it.
 
-[Website](https://blink-groundup.vercel.app) · [Version tracker](https://blink-groundup.vercel.app/progress/) · [Benchmarks](docs/benchmark.md)
+[Website](https://use2blink.dev) · [Version tracker](https://use2blink.dev/progress/) · [Benchmarks](docs/benchmark.md)
 
 "Go back to the GitHub tab." "Open the Kipling link." "Find pricing on this page." "Open Chrome and Opera GX side by side." "Show me my desktop and put a note on it about my folders." It works in any language.
 
