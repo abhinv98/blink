@@ -4,7 +4,20 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
-const html = readFileSync("site/index.html", "utf8");
+const home = readFileSync("site/index.html", "utf8");
+const html = readFileSync("site/progress/index.html", "utf8");
+assert.doesNotMatch(home, /id="progress"|src="[^"]*progress\.js"/);
+assert.match(home, /href="\/progress\/">Progress/);
+assert.match(home, /href="\/progress\/#next"/);
+assert.match(html, /<main class="progress" id="progress"/);
+assert.match(html, /href="\/progress\/" aria-current="page"/);
+assert.match(html, /src="\/progress\.js"/);
+for (const [hash, expected] of [["#progress", ""], ["#v0-1-0", "#v0-1-0"], ["#next", "#next"], ["#why", null]]) {
+  let target = null;
+  const location = { hash, search: "?ref=test", replace(url) { target = url; } };
+  runInNewContext(home.match(/<script>([\s\S]*?)<\/script>/)[1], { location });
+  assert.equal(target, expected === null ? null : "/progress/?ref=test" + expected);
+}
 const current = "v" + version.replaceAll(".", "-");
 const nav = html.match(/<nav class="versions"[^>]*>([\s\S]*?)<\/nav>/)[1];
 const articles = [...html.matchAll(/<article id="([^"]+)" class="build"([^>]*)>/g)];
@@ -23,13 +36,12 @@ const location = { hash: "#progress" };
 const section = {
   querySelectorAll: selector => selector === ".build" ? builds : links,
   querySelector: () => builds.find(b => b.id === current),
-  scrollIntoView() {},
 };
 const events = {};
 runInNewContext(readFileSync("site/progress.js", "utf8"), {
   location, history: { pushState(_, __, hash) { location.hash = hash; } },
-  document: { getElementById: id => id === "progress" ? section : builds.find(b => b.id === id) },
-  window: { addEventListener(name, handler) { events[name] = handler; } },
+  document: { documentElement: { classList: { remove() {} } }, getElementById: id => id === "progress" ? section : builds.find(b => b.id === id) },
+  window: { scrollTo() {}, addEventListener(name, handler) { events[name] = handler; } },
 });
 function check(id) {
   assert.deepEqual(builds.filter(b => !b.hidden).map(b => b.id), [id]);

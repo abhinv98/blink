@@ -1,5 +1,6 @@
 // Anchor links stay usable without JS. The URL can be shared for any build.
 (() => {
+  document.documentElement.classList.remove("no-js");
   const section = document.getElementById("progress");
   const builds = [...section.querySelectorAll(".build")];
   const current = section.querySelector("[data-current]");
@@ -15,7 +16,7 @@
   function sync() {
     const match = builds.find(item => "#" + item.id === location.hash);
     if (match || location.hash === "#progress" || !location.hash) select(match || current);
-    if (match) section.scrollIntoView({ behavior: "instant" });
+    if (match) window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   for (const link of links) {
