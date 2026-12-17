@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-const inbox = "98abrai@gmail.com";
 const site = "https://use2blink.dev";
 const origins = new Set([site, "https://blink-groundup.vercel.app"]);
 const hits = new Map();
@@ -20,19 +19,7 @@ async function save(record) {
   });
 }
 
-async function notify({ name, email, message }) {
-  const response = await fetch("https://formsubmit.co/ajax/" + inbox, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json", Origin: site, Referer: site + "/contact/" },
-    body: JSON.stringify({ name, email, message, _subject: "Blink · New contact message", _url: site + "/contact/", _template: "table" }),
-    signal: AbortSignal.timeout(12000)
-  });
-  const result = await response.json();
-  if (/activat|confirm your email/i.test(String(result.message))) return "activation";
-  return response.ok && String(result.success) === "true" ? "accepted" : "unconfirmed";
-}
-
-export function contactHandler(store, send) {
+export function contactHandler(store) {
   return async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const fail = code => res.status(code).json({ saved: false });
@@ -57,11 +44,8 @@ export function contactHandler(store, send) {
       console.error("contact: private storage unavailable", error.name);
       return fail(503);
     }
-    let delivery;
-    try { delivery = await send(record); } catch { delivery = "unconfirmed"; }
-    if (delivery !== "accepted") console.warn("contact: notification", delivery, record.id);
-    return res.status(201).json({ saved: true, delivery });
+    return res.status(201).json({ saved: true });
   };
 }
 
-export default contactHandler(save, notify);
+export default contactHandler(save);
