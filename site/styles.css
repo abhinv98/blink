@@ -62,17 +62,52 @@ section { scroll-margin-top: 72px; }
 .top-links { display: flex; gap: clamp(14px, 2.4vw, 32px); font-size: var(--step-small); font-weight: 500; }
 .top-links a[aria-current="page"] { box-shadow: inset 0 -3px var(--accent); }
 .top-links a { position: relative; text-decoration: none; padding: 10px 0; }
-.top-links span { display: inline-block; pointer-events: none; }
-.top-links svg {
-  position: absolute; pointer-events: none; left: 50%; top: calc(100% - 4px);
-  opacity: 0; transform: translate(-50%, -4px) scale(.3);
+/* Let the letters perform the action. The link itself never moves. */
+.top-links span, .top-links i { display: inline-block; font-style: normal; pointer-events: none; }
+.top-links span { position: relative; white-space: pre; }
+.top-links a:is(:hover,:focus-visible) span {
+  background: linear-gradient(var(--accent), var(--accent)) left 87% / 100% .32em no-repeat;
 }
-.top-links path { stroke-dasharray: 1; }
-.top-links a:is(:hover,:focus-visible) svg { opacity: 1; transform: translate(-50%, 0) scale(1); }
 @media (prefers-reduced-motion: no-preference) {
-  .top-links svg { transition: opacity .14s, transform .32s cubic-bezier(.25, 1.8, .45, 1); }
+  .top-links a[data-act] span { background: none; }
+  .top-links [data-act=why] span::after,
+  .top-links [data-act=code] span::before, .top-links [data-act=code] span::after {
+    position: absolute; font-weight: 500; opacity: 0; transition: transform .32s var(--ease), opacity .22s;
+  }
+  [data-act=why] span::after { content: "?"; left: 100%; transform: translate(-3px, 5px) scale(.3); }
+  [data-act=code] span::before { content: "<"; right: 100%; transform: translateX(5px); }
+  [data-act=code] span::after { content: ">"; left: 100%; transform: translateX(-5px); }
+  .top-links a:is(:hover,:focus-visible) span::before,
+  .top-links a:is(:hover,:focus-visible) span::after { opacity: 1; transform: none; }
+  [data-act=why]:is(:hover,:focus-visible) span { transform: translateX(-3px) rotate(-9deg); }
+  [data-act=why] span { transition: transform .4s cubic-bezier(.3, 1.9, .5, 1); }
+  [data-act=type] span::after { content: ""; position: absolute; right: -3px; top: 15%; bottom: 15%; width: 2px; }
+  [data-act=type]:is(:hover,:focus-visible) span::after { background: currentColor; animation: caret .45s steps(1) 2; }
+  [data-act=stamp] span::after {
+    content: ""; position: absolute; left: 102%; top: 30%; width: .65em; height: .32em;
+    border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-48deg);
+    clip-path: inset(0 100% 0 0); transition: clip-path .24s .28s;
+  }
+  [data-act=stamp]:is(:hover,:focus-visible) span::after { clip-path: inset(0); }
+  [data-act=stamp]:is(:hover,:focus-visible) span { animation: stamp .48s both; }
+  [data-act=run]:is(:hover,:focus-visible) span { animation: dash .65s both; }
+  .top-links [data-act=load]:is(:hover,:focus-visible) span {
+    background: linear-gradient(var(--accent),var(--accent)) left 80% / 100% .55em no-repeat;
+    animation: load-word .84s both;
+  }
+  @keyframes caret { 50% { opacity: 0; } }
+  @keyframes load-word { from { background-size: 0 .55em; } }
+  @keyframes stamp {
+    35% { transform: scale(1.18) rotate(-6deg); }
+    54% { transform: scale(1.05,.76); }
+    to { transform: translateX(-4px); }
+  }
+  @keyframes dash {
+    18% { transform: translateX(-5px) skewX(15deg); }
+    50% { transform: translateX(7px) skewX(-21deg); text-shadow: -4px 0 #f6e016, -9px 0 #0d2a1c24; }
+    to { transform: skewX(-12deg); }
+  }
 }
-@media (hover: hover) and (pointer: fine) { .top-links a:hover:not(:has(svg)) { text-decoration: underline; } }
 
 /* The island that narrates the page (Blink's own UI) */
 .guide { position: fixed; top: 14px; left: 50%; z-index: 10; display: flex; align-items: center; gap: 10px; height: 40px; margin: 0; padding: 0 18px 0 14px; border-radius: var(--pill); background: #0b0d0c; color: #f3f3f3; font: 500 var(--step-small)/1 var(--text); white-space: nowrap; transform: translate(-50%, -64px); transition: transform 420ms var(--ease); pointer-events: none; }
@@ -214,7 +249,7 @@ section { scroll-margin-top: 72px; }
 /* Footer: the mark, built large */
 .foot { padding: 72px var(--m) 40px; }
 /* The connected chambers share a single drawing surface. */
-.foot-mark { max-width: 1284px; margin: auto; }
+.foot-mark { margin-inline: calc(clamp(10px, 1.6vw, 36px) - var(--m)); }
 .eye-track { position: relative; touch-action: pan-y pinch-zoom; user-select: none; }
 .eye-track canvas { display: block; width: 100%; aspect-ratio: 1284 / 356; }
 .eye-track:has(.eye-center[hidden]) { background: url(/logo.svg) center / contain no-repeat; }
@@ -231,10 +266,22 @@ section { scroll-margin-top: 72px; }
   display: grid; place-items: center; height: 44px; width: 44px; cursor: pointer;
   color: var(--ink); background: var(--surface); border: none; border-radius: 50%;
 }
+.eye-controls small { width: 44px; text-align: center; font: 500 .8rem var(--text); font-variant-numeric: tabular-nums; }
+.eye-controls .eye-auto { background: transparent; }
+.eye-auto circle { stroke-dasharray: 1; transform-origin: center; transform: rotate(-90deg); }
 .eye-controls button:is(:hover,:focus-visible) { background: var(--accent); }
 @media (max-width: 660px) {
   .eye-track canvas { aspect-ratio: 790 / 356; }
   .eye-track button { border-radius: 24px; }
+  .eye-controls:not([hidden]) { gap: clamp(1px, 3vw - 8px, 10px); }
+  .eye-controls span { font-size: 1rem; min-width: min(8em, 39vw); }
+  .eye-controls small { font-size: .7rem; }
+}
+@media (prefers-reduced-motion: reduce), (max-width: 315px) {
+  .eye-controls small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eye-controls .eye-auto { display: none; }
 }
 .foot-cols { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap); align-items: center; margin-top: 56px; font-size: var(--step-small); }
 .foot-name { grid-column: 1 / 4; font-weight: 500; }

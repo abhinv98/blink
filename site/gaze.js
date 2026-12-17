@@ -1,5 +1,5 @@
-// Work in the unrotated SVG coordinate system. The idle ripple owns transform,
-// while individual translate/rotate properties carry the pointer's wake.
+// Sample the pointer once per frame. The pupil reacts quickly, while the
+// front plate eases into a smaller tilt and the fan follows at depth.
 (() => {
   const cover = document.querySelector(".release-cover");
   const svg = cover.querySelector(".echo");
@@ -7,36 +7,69 @@
   const iris = eye.querySelector(".gaze");
   const layers = [...svg.querySelectorAll(".echoes > g")];
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let reset;
-  function look(x, y) {
-    // Correct for the face's 15-degree tilt before moving the pupil.
-    iris.style.translate = `${(x * .966 - y * .259) * 49}px ${(x * .259 + y * .966) * 25}px`;
-    eye.style.translate = `${x * 17}px ${y * 13}px`;
-    eye.style.rotate = `${x * 3 + y * 4}deg`;
+  const pupil = { x: 0, y: 0 }, face = { x: 0, y: 0 }, fan = { x: 0, y: 0 };
+  let pointer, reset, frame, last;
+
+  function render(now) {
+    frame = 0;
+    const dt = Math.max(1, Math.min(34, now - last));
+    last = now;
+    let x = 0, y = 0;
+    const matrix = pointer && svg.getScreenCTM();
+    if (matrix) {
+      const pos = pointer.matrixTransform(matrix.inverse());
+      const dx = pos.x - 320, dy = pos.y - 283;
+      const d = Math.hypot(167, dx, dy);
+      x = dx / d;
+      y = dy / d;
+    }
+    let moving = false;
+    function follow(state, lag) {
+      const amount = 1 - Math.exp(-dt / lag);
+      if (reduced.matches || Math.hypot(x - state.x, y - state.y) < .0006) {
+        state.x = x;
+        state.y = y;
+      } else {
+        state.x += (x - state.x) * amount;
+        state.y += (y - state.y) * amount;
+        moving = true;
+      }
+    }
+    follow(pupil, 79);
+    follow(face, 195);
+    follow(fan, 315);
+    // Move in the eye's local coordinates, compensating for its resting tilt.
+    iris.setAttribute("transform", `translate(${(pupil.x * .966 - pupil.y * .259) * 43} ${(pupil.x * .259 + pupil.y * .966) * 22})`);
+    eye.setAttribute("transform", `translate(${face.x * 7} ${face.y * 6}) rotate(${face.x + 1.7 * face.y} 320 283)`);
     layers.forEach((layer, index) => {
-      const depth = (index - 5) / 6;
-      layer.style.translate = `${x * depth * 20}px ${y * depth * 13}px`;
-      layer.style.rotate = `${depth * (x * 3 + y * 4)}deg`;
+      const depth = index / (layers.length - 1);
+      const dx = depth * face.x * 7 - (1 - depth) * fan.x * 17;
+      const dy = depth * face.y * 6 - (1 - depth) * fan.y * 10;
+      layer.style.translate = `${dx}px ${dy}px`;
+      layer.style.rotate = `${depth * (face.x + 1.7 * face.y) - (1 - depth) * (fan.x * 2 + fan.y * 3)}deg`;
     });
+    if (moving) frame = requestAnimationFrame(render);
+  }
+  function aim(position) {
+    pointer = position;
+    if (!frame) {
+      last = performance.now();
+      frame = requestAnimationFrame(render);
+    }
   }
   function point(event) {
     if (reduced.matches) return;
-    const matrix = svg.getScreenCTM();
-    if (!matrix) return;
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    const x = p.x - 320, y = p.y - 283;
-    const distance = Math.max(196, Math.hypot(x, y));
     clearTimeout(reset);
-    look(x / distance, y / distance);
+    aim(new DOMPoint(event.clientX, event.clientY));
   }
   function relax() {
     clearTimeout(reset);
-    reset = setTimeout(() => look(0, 0), 380);
+    reset = setTimeout(() => aim(null), 160);
   }
   cover.addEventListener("pointermove", point);
   cover.addEventListener("pointerdown", point);
   cover.addEventListener("pointerleave", relax);
   cover.addEventListener("pointercancel", relax);
   cover.addEventListener("pointerup", e => { if (e.pointerType !== "mouse") relax(); });
-  reduced.addEventListener("change", () => look(0, 0));
+  reduced.addEventListener("change", () => aim(null));
 })();

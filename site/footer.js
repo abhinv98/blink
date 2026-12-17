@@ -1,4 +1,5 @@
-import { drawEye, names, ink, gold } from "./eye-art.js";
+import { drawEye, names, ink } from "./eye-art.js?v=eyes2";
+import { scenes } from "./eye-scenes.js";
 
 const root = document.querySelector(".foot-mark");
 const track = root.querySelector(".eye-track");
@@ -32,8 +33,33 @@ const clamp = n => Math.min(1, Math.max(0, n));
 const mix = (a, b, t) => a + (b - a) * t;
 const ease = n => clamp(n) ** 2 * (3 - 2 * clamp(n));
 let width, scale, radius, pods, visible, frame, last, wake, wink;
-let current = 0, pending = 0, direction = 0, started, star = false, burst = -Infinity;
-let hover = 0, gazeX = 0, gazeY = 0, x = 0, y = 0;
+let current = 0, pending = 0, direction = 0, started, burst = -Infinity;
+let hover = 0, gazeX = 0, gazeY = 0, x = 0, y = 0, tracking = false, attention = 0;
+
+const auto = controls.querySelector(".eye-auto");
+const countdown = auto.querySelector("circle");
+let paused = false, autoTimer, clock, celebrate = false;
+const duration = 3400;
+
+function schedule() {
+  clearTimeout(autoTimer);
+  clock?.cancel();
+  const running = !paused && !reduced.matches;
+  caption.setAttribute("aria-live", running ? "off" : "polite");
+  auto.setAttribute("aria-label", paused ? "Play carousel" : "Pause carousel");
+  auto.querySelector("path").setAttribute("d", paused ? "M14 12L23 18L14 24Z" : "M15 13v10m6-10v10");
+  if (!running || !visible || document.hidden || direction || pending) return;
+  const delay = performance.now() - burst < duration ? 5600 : 4200;
+  clock = countdown.animate({ strokeDashoffset: [0, -1] }, { duration: delay });
+  autoTimer = setTimeout(() => move(1), delay);
+}
+
+function activate(now) {
+  burst = reduced.matches && Number.isFinite(burst) ? -Infinity : now;
+  wink = now + 90;
+  schedule();
+  kick();
+}
 
 function layout() {
   radius = narrow.matches ? 1 : 2;
@@ -75,6 +101,8 @@ function layout() {
 }
 
 function label() {
+  controls.querySelector("small").textContent = `${current + 1} / ${names.length}`;
+  center.setAttribute("aria-label", "Play " + names[current] + " effect");
   caption.textContent = names[current] === "Demon" ? "It’s demon time" : names[current];
   for (const pod of pods) {
     if (pod.i) pod.button.setAttribute("aria-label", "Show " + names[wrap(current + pod.i)]);
@@ -82,7 +110,7 @@ function label() {
 }
 
 // One continuous silhouette. The pipe swells under pressure as the eyes pass.
-function chambers(pressure, lit) {
+function chambers(pressure) {
   ctx.beginPath();
   for (const p of pods) {
     ctx.roundRect(p.cx - p.w / 2, -p.h / 2, p.w, p.h, Math.min(76, p.w * .39));
@@ -95,7 +123,7 @@ function chambers(pressure, lit) {
     ctx.bezierCurveTo(b - 1, r - 7, a + 1, r - 7, a - 1, r + 20);
     ctx.closePath();
   }
-  ctx.fillStyle = lit ? gold : ink;
+  ctx.fillStyle = ink;
   ctx.fill();
   ctx.clip();
 }
@@ -141,47 +169,61 @@ function draw(now) {
     started = now;
   }
   let t = direction ? clamp((now - started) / 1000) : 0;
-  if (still || t === 1) {
+  if (direction && (still || t === 1)) {
     current = wrap(current + direction + (still ? pending : 0));
     if (still) pending = 0;
     direction = t = 0;
     label();
+    if (!pending && celebrate) {
+      celebrate = false;
+      activate(now);
+    } else schedule();
   }
   const dt = Math.max(0, Math.min(50, now - (last || now)));
   last = now;
   const follow = (a, b) => Math.abs(a - b) < .002 ? b : mix(a, b, 1 - Math.exp(-dt / 70));
   x = still ? 0 : follow(x, gazeX);
   y = still ? 0 : follow(y, gazeY);
+  attention = still ? 0 : follow(attention, tracking ? 1 : 0);
   const age = Math.max(0, now - wake);
   const phase = (age + 3600) % 5000;
   const blink = Math.min(Math.abs(now - wink), 5000 - phase, phase);
   const open = still || direction ? 1 : ease(age / 340) * ease(blink / 135);
-  const pulse = still || now - burst > 740 ? 0 : Math.sin(Math.PI * clamp((now - burst) / 740));
+  const elapsed = still && Number.isFinite(burst) ? 850 : Math.max(0, now - burst);
+  const fx = ease(elapsed / 330) * ease((duration - elapsed) / 450);
+  const time = fx ? elapsed / 1000 : 0;
   const pressure = Math.sin(Math.PI * ease((t - .24) / .52));
-  const glance = !still && age < 1400 && !gazeX ? -.7 * Math.sin(2 * Math.PI * age / 1400) : 0;
+  const glance = !still && age < 1400 && !tracking ? -.7 * Math.sin(2 * Math.PI * age / 1400) : 0;
   ctx.setTransform(scale, 0, 0, scale, canvas.width / 2, canvas.height / 2);
   ctx.clearRect(-width / 2, -179, width, 358);
-  const reveal = still ? 1 : ease((now - burst) / 530);
-  if (reveal < 1) {
-    paint(!star, t, pressure, open, glance, pulse);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0, 0, reveal * Math.hypot(width / 2, 178), 0, Math.PI * 2);
-    ctx.clip();
-  }
-  paint(star, t, pressure, open, glance, pulse);
-  if (reveal < 1) ctx.restore();
-}
-
-function paint(lit, t, pressure, open, glance, pulse) {
   ctx.save();
-  chambers(pressure, lit);
+  chambers(pressure);
+  if (fx) {
+    ctx.save();
+    ctx.globalAlpha = fx;
+    scenes[names[current]](ctx, time);
+    // Keep each preview legible against the edges of the scene.
+    for (const p of pods) {
+      if (!p.i) continue;
+      const inset = p.w * .065;
+      ctx.beginPath();
+      ctx.roundRect(p.cx - p.w / 2 + inset, -p.h / 2 + inset,
+        p.w - 2 * inset, p.h - 2 * inset, p.w * .39 - inset);
+      ctx.fillStyle = ink;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   for (const pod of pods) {
     const dest = pods[pod.i + radius - direction];
     const name = names[wrap(current + pod.i)];
+    // Aim from the centre of each chamber. Nearby eyes move more than distant ones.
+    const dx = x - pod.cx;
+    const distance = Math.hypot(dx, y, pod.w * .36);
     const sprite = spriteFor(name, {
-      open: pod.i ? 1 : open, star: lit, pulse,
-      x: pod.i ? -.5 * Math.sign(pod.i) : x + glance, y: pod.i ? 0 : y
+      open: pod.i ? 1 : open, fx: pod.i ? 0 : fx, time: pod.i ? 0 : time,
+      x: mix(pod.i ? -.5 * Math.sign(pod.i) : glance, dx / distance, attention),
+      y: attention * y / distance
     });
     ctx.imageSmoothingQuality = direction || !pod.i ? "low" : "medium";
     if (direction && dest) {
@@ -193,7 +235,7 @@ function paint(lit, t, pressure, open, glance, pulse) {
         const next = pods[radius * (1 + direction)];
         const s = next.size * ease((t - .62) / .38);
         const incoming = narrow.matches
-          ? spriteFor(names[wrap(current + direction * 2)], { open: 1, x: 0, y: 0, star: lit, pulse })
+          ? spriteFor(names[wrap(current + direction * 2)], { open: 1, x: 0, y: 0, fx: 0, time: 0 })
           : sprite;
         ctx.drawImage(incoming, next.cx - 210 * s, -150 * s, 420 * s, 300 * s);
       }
@@ -208,8 +250,8 @@ function tick(now) {
   if (!visible || document.hidden || reduced.matches) return;
   const elapsed = now - wake;
   const next = (elapsed + 3600) % 5000;
-  if (pending || direction || x !== gazeX || y !== gazeY || elapsed < 1600 ||
-      now - burst < 800 || next < 150 || next > 4850) kick();
+  if (pending || direction || x !== gazeX || y !== gazeY || attention !== Number(tracking) || elapsed < 1600 ||
+      now - burst < duration || next < 150 || next > 4850) kick();
   else idle = setTimeout(kick, 4855 - next);
 }
 let idle;
@@ -219,16 +261,33 @@ function kick() {
 }
 function show() {
   clearTimeout(idle);
+  schedule();
   if (visible && !document.hidden) {
     wake = performance.now();
     kick();
+  } else {
+    hover = attention = 0;
+    tracking = false;
   }
 }
 
-function move(n) {
-  pending = Math.max(-2, Math.min(2, pending + n));
+function move(n, play = false) {
+  burst = -Infinity;
+  celebrate = play;
+  pending = play ? n - direction : Math.max(-2, Math.min(2, pending + n));
+  if (!direction && !pending && play) {
+    celebrate = false;
+    return activate(performance.now());
+  }
+  schedule();
   kick();
 }
+root.addEventListener("focusin", e => {
+  if (e.target !== auto && e.target.matches(":focus-visible")) {
+    paused = true;
+    schedule();
+  }
+});
 root.addEventListener("keydown", event => {
   if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
   event.preventDefault();
@@ -236,7 +295,10 @@ root.addEventListener("keydown", event => {
 });
 controls.addEventListener("click", event => {
   const b = event.target.closest("button");
-  if (b) move(Number(b.dataset.step));
+  if (b === auto) {
+    paused = !paused;
+    schedule();
+  } else if (b) move(Number(b.dataset.step));
 });
 let down, swiped;
 track.addEventListener("pointerdown", e => { down = e.clientX; swiped = false; });
@@ -252,23 +314,22 @@ track.addEventListener("click", e => {
   if (swiped && e.detail) return;
   const b = e.target.closest("button");
   if (!b) return;
-  if (b !== center) return move(Number(b.dataset.slot));
-  star = !star;
-  center.setAttribute("aria-pressed", star);
-  burst = performance.now();
-  wink = burst + 90;
-  kick();
+  if (b !== center) return move(Number(b.dataset.slot), true);
+  if (direction || pending) celebrate = true;
+  else activate(performance.now());
 });
-root.closest("footer").addEventListener("pointermove", e => {
-  if (reduced.matches || e.pointerType === "touch") return;
+window.addEventListener("pointermove", e => {
+  if (!visible || reduced.matches || e.pointerType === "touch") return;
   const box = center.getBoundingClientRect();
-  gazeX = clamp((e.clientX - box.left) / box.width) * 2 - 1;
-  gazeY = clamp((e.clientY - box.top) / box.height) * 2 - 1;
-  hover = Number(e.target.dataset.slot) || 0;
+  tracking = true;
+  gazeX = (e.clientX - box.left - box.width / 2) * 356 / box.height;
+  gazeY = (e.clientY - box.top - box.height / 2) * 356 / box.height;
+  hover = Number(e.target.dataset?.slot) || 0;
   kick();
 });
-root.closest("footer").addEventListener("pointerleave", () => {
-  hover = gazeX = gazeY = 0;
+document.documentElement.addEventListener("pointerleave", () => {
+  tracking = false;
+  hover = 0;
   kick();
 });
 
@@ -278,8 +339,8 @@ layout();
 center.hidden = controls.hidden = false;
 new ResizeObserver(layout).observe(track);
 new IntersectionObserver(([entry]) => {
-  visible = entry.isIntersecting;
+  visible = entry.intersectionRatio >= .25;
   show();
-}, { threshold: .1 }).observe(root);
+}, { threshold: .25 }).observe(root);
 document.addEventListener("visibilitychange", show);
-reduced.addEventListener("change", kick);
+reduced.addEventListener("change", () => { schedule(); kick(); });
