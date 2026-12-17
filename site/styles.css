@@ -43,6 +43,22 @@ section { scroll-margin-top: 72px; }
 /* Top bar */
 .top { position: absolute; inset: 0 0 auto; z-index: 5; display: flex; align-items: center; justify-content: space-between; padding: 22px var(--m); }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 500 1.5rem/1 var(--text); letter-spacing: -0.02em; }
+/* The word stays selectable as a single home link while its letters move. */
+.brand > span > span { display: inline-block; pointer-events: none; }
+.flight { position: relative; flex: none; width: 46px; height: 22px; pointer-events: none; }
+.flight > * { position: absolute; inset: 0; border-radius: var(--pill); }
+.flight i { opacity: 0; border: 1.5px solid var(--ink); background: var(--bg); }
+.flight i:first-child { background: var(--accent); z-index: 2; }
+.flight i:nth-child(2) { z-index: 1; }
+.flight img { z-index: 3; }
+.flight .pupil {
+  display: grid; place-items: center; opacity: 0; background: var(--ink); z-index: 4;
+}
+.pupil::before {
+  content: ""; width: 25px; height: 14px; border-radius: 50%;
+  background: radial-gradient(circle at 60% 35%, var(--accent) 1.3px, transparent 1.6px),
+              radial-gradient(circle, var(--ink) 5px, var(--accent) 5.5px);
+}
 .top-links { display: flex; gap: clamp(14px, 2.4vw, 32px); font-size: var(--step-small); font-weight: 500; }
 .top-links a[aria-current="page"] { box-shadow: inset 0 -3px var(--accent); }
 .top-links a { text-decoration: none; padding: 10px 0; }

@@ -67,8 +67,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=cbece62">
-  <link rel="stylesheet" href="/progress.css">
+  <link rel="stylesheet" href="/styles.css?v=motion1">
+  <link rel="stylesheet" href="/progress.css?v=motion1">
+  <script defer src="/brand.js"></script>
 </head>
 <body>
   <header class="top">
@@ -81,7 +82,7 @@
       <div class="cover-type">
         <h1 id="progress-h">Blink in<br>progress.</h1>
         <p>What changed, how we tested it and what’s next for voice control on Mac.</p>
-        <a href="#v0-2-0" class="read-on"><span aria-hidden="true">↓</span> Latest release</a>
+        <a href="#v0-2-0" class="read-on"><span aria-hidden="true"><svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></span> Latest release</a>
       </div>
       <svg class="echo" viewBox="0 0 820 540" aria-hidden="true">
         <defs>
@@ -89,18 +90,18 @@
           <clipPath id="aperture"><path d="M155 139 Q275 18 395 139 Q275 260 155 139Z"/></clipPath>
         </defs>
         <g class="echoes" fill="var(--bg)" stroke="var(--ink)" stroke-width="3">
-          <use href="#island" transform="translate(620 163) rotate(21) translate(-275 -139)" fill="var(--ink)"/>
-          <use href="#island" transform="translate(595 173) rotate(18) translate(-275 -139)"/>
-          <use href="#island" transform="translate(570 183) rotate(15) translate(-275 -139)"/>
-          <use href="#island" transform="translate(545 193) rotate(12) translate(-275 -139)"/>
-          <use href="#island" transform="translate(520 203) rotate(9) translate(-275 -139)"/>
-          <use href="#island" transform="translate(495 213) rotate(6) translate(-275 -139)"/>
-          <use href="#island" transform="translate(470 223) rotate(3) translate(-275 -139)"/>
-          <use href="#island" transform="translate(445 233) translate(-275 -139)"/>
-          <use href="#island" transform="translate(420 243) rotate(-3) translate(-275 -139)"/>
-          <use href="#island" transform="translate(395 253) rotate(-6) translate(-275 -139)"/>
-          <use href="#island" transform="translate(370 263) rotate(-9) translate(-275 -139)"/>
-          <use href="#island" transform="translate(345 273) rotate(-12) translate(-275 -139)"/>
+          <g style="--layer: 12"><use href="#island" transform="translate(620 163) rotate(21) translate(-275 -139)" fill="var(--ink)"/></g>
+          <g style="--layer: 11"><use href="#island" transform="translate(595 173) rotate(18) translate(-275 -139)"/></g>
+          <g style="--layer: 10"><use href="#island" transform="translate(570 183) rotate(15) translate(-275 -139)"/></g>
+          <g style="--layer: 9"><use href="#island" transform="translate(545 193) rotate(12) translate(-275 -139)"/></g>
+          <g style="--layer: 8"><use href="#island" transform="translate(520 203) rotate(9) translate(-275 -139)"/></g>
+          <g style="--layer: 7"><use href="#island" transform="translate(495 213) rotate(6) translate(-275 -139)"/></g>
+          <g style="--layer: 6"><use href="#island" transform="translate(470 223) rotate(3) translate(-275 -139)"/></g>
+          <g style="--layer: 5"><use href="#island" transform="translate(445 233) translate(-275 -139)"/></g>
+          <g style="--layer: 4"><use href="#island" transform="translate(420 243) rotate(-3) translate(-275 -139)"/></g>
+          <g style="--layer: 3"><use href="#island" transform="translate(395 253) rotate(-6) translate(-275 -139)"/></g>
+          <g style="--layer: 2"><use href="#island" transform="translate(370 263) rotate(-9) translate(-275 -139)"/></g>
+          <g style="--layer: 1"><use href="#island" transform="translate(345 273) rotate(-12) translate(-275 -139)"/></g>
         </g>
         <g transform="translate(320 283) rotate(-15) translate(-275 -139)">
           <use href="#island" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
@@ -146,7 +147,7 @@
                   <g><path d="M20 11a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 14-5Z"/></g>
                   <g hidden><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20m-16 5h4"/></g>
                 </svg>
-                <span>See you at six.</span><button type="button" aria-label="Simulate pressing Enter" hidden>↵</button>
+                <span>See you at six.</span><button type="button" aria-label="Simulate pressing Enter" hidden><svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 5v10H3m6-6-6 6 6 6"/></svg></button>
               </div>
               <p role="status"><strong>Ask first</strong> Blink waits for permission to send.</p>
             </div>
@@ -156,7 +157,7 @@
           <h3>What we checked</h3>
           <p>At release, 31 tests passed. The safety checks covered 28 examples, including a search field, a message box and a payment button. All 12 saved commands kept their original route through local actions or Claude.</p>
           <p>Blink also records which route first failed. We still need to measure how often these checks work in live Mac apps and how much time they add.</p>
-          <a class="source" href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View the changes on GitHub</a>
+          <a class="source" href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View the changes on GitHub<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </article>
 
         <article id="v0-1-0" class="build">
@@ -170,7 +171,7 @@
           <h3>How the first build performed</h3>
           <p>We passed 21 tests covering command routing, focus, handwriting and the guided tour. Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">12 desktop commands</a>. Some checks relied on tool responses, so we couldn’t verify every outcome on screen.</p>
           <p>On a subset of WebVoyager, Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/webvoyager-results.json">8 of 11 web tasks</a>. The median task took 16 seconds and cost $0.04.</p>
-          <a class="source" href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub</a>
+          <a class="source" href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </article>
 
         <article id="next" class="build">
@@ -183,13 +184,13 @@
             <li><strong>3</strong><div><b>Uses of Enter</b>Check that Blink runs a search, asks before sending a message and leaves payments to you. Use test forms with dummy data.</div></li>
             <li><strong>26</strong><div><b>WebVoyager tasks</b>Publish which tasks succeeded, where Blink got stuck and what each attempt cost.</div></li>
           </ol>
-          <a class="source" href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Read the benchmark method</a>
+          <a class="source" href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Read the benchmark method<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </article>
       </div>
     </div>
     <div class="join">
       <h2>Build Blink with us.</h2>
-      <a class="pill-btn" href="https://github.com/abhinv98/blink/issues">Explore GitHub issues <span aria-hidden="true">↗</span></a>
+      <a class="pill-btn" href="https://github.com/abhinv98/blink/issues">Explore GitHub issues <svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
     </div>
   </main>
 
