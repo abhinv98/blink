@@ -203,7 +203,31 @@ section { scroll-margin-top: 72px; }
 
 /* Footer: the mark, built large */
 .foot { padding: 72px var(--m) 40px; }
-.foot-mark { width: 100%; height: auto; max-height: 34svh; }
+/* Keep the hit area on the pill, even on short, wide screens. */
+.foot-mark {
+  display: block; position: relative; width: min(100%, 113.33svh); padding: 0; margin: auto;
+  border: 0; border-radius: var(--pill); overflow: hidden; background: var(--ink); color: var(--accent);
+}
+.foot-mark:enabled { cursor: pointer; }
+.foot-mark:disabled { opacity: 1; }
+.foot-mark svg { width: 100%; fill: var(--ink); }
+/* Reveal a second rendering of the same eye so the colour boundary stays exact. */
+.starry { --glint: none; --star: inline; color: var(--ink); fill: var(--accent); clip-path: circle(0% at center); }
+.foot-mark[aria-pressed=true] .starry { clip-path: circle(72% at center); }
+.shine { display: var(--glint, inline); }
+.wish { display: var(--star, none); }
+.constellation use { transform-box: fill-box; transform-origin: center; transform: scale(0) rotate(-90deg); }
+[aria-pressed=true] .constellation use { transform: scale(var(--size, 1)) rotate(0); }
+.constellation g:nth-child(2), .constellation g:nth-child(5) { --size: .43; }
+.constellation g:nth-child(3), .constellation g:nth-child(4) { --size: .68; }
+@media (prefers-reduced-motion: no-preference) {
+  .starry { transition: clip-path .55s var(--ease-io); }
+  .constellation use { transition: transform .2s ease; }
+  [aria-pressed=true] .constellation use {
+    transition: transform .56s cubic-bezier(.3, 1.65, .45, 1) .31s;
+  }
+  [aria-pressed=true] .constellation g:is(:first-child, :last-child) use { transition-delay: .4s; }
+}
 .foot-cols { display: grid; grid-template-columns: repeat(12, 1fr); gap: var(--gap); align-items: center; margin-top: 56px; font-size: var(--step-small); }
 .foot-name { grid-column: 1 / 4; font-weight: 500; }
 .foot-links { grid-column: 4 / 8; display: flex; flex-wrap: wrap; gap: 8px 20px; }

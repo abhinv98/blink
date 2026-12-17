@@ -73,8 +73,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=motion1">
+  <link rel="stylesheet" href="styles.css?v=footer1">
   <script defer src="/brand.js"></script>
+  <script defer src="/footer.js"></script>
 </head>
 <body>
   <header class="top">
@@ -229,12 +230,41 @@ npm start</code></pre>
     </section>
   </main>
 
-  <footer class="foot">
-    <svg class="foot-mark" viewBox="0 0 1000 300" role="img" aria-label="Blink">
-      <rect width="1000" height="300" rx="150" fill="#0d2a1c"/>
-      <path d="M330 120 Q500 236 670 120" fill="none" stroke="#f6e016" stroke-width="26" stroke-linecap="round"/>
-      <path d="M380 168 L360 210 M500 188 L500 236 M620 168 L640 210" fill="none" stroke="#f6e016" stroke-width="22" stroke-linecap="round"/>
-    </svg>
+  <footer class="foot" id="footer">
+    <button class="foot-mark" type="button" aria-label="Starry eye" aria-pressed="false" disabled>
+      <svg viewBox="0 0 1000 300" aria-hidden="true">
+        <defs>
+          <path id="foot-lids" d="M330 120 Q500 236 670 120 Q500 236 330 120Z"/>
+          <clipPath id="foot-aperture"><use href="#foot-lids"/></clipPath>
+          <path id="twinkle" d="M0 -48 Q5 -5 44 0 Q5 5 0 48 Q-5 5 -44 0 Q-5 -5 0 -48Z"/>
+        </defs>
+        <g id="foot-face">
+          <g clip-path="url(#foot-aperture)">
+            <g class="foot-iris" transform="translate(500 150)">
+              <circle r="76" fill="currentColor"/>
+              <circle class="shine" cx="23" cy="-23" r="16"/>
+              <use class="wish" href="#twinkle"/>
+            </g>
+          </g>
+          <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <use href="#foot-lids" stroke-width="25"/>
+            <path class="foot-lashes" d="M380 168 L360 210 M500 188 L500 236 M620 168 L640 210" stroke-width="22"/>
+          </g>
+        </g>
+        <g class="starry">
+          <rect width="1000" height="300" fill="var(--accent)"/>
+          <use href="#foot-face"/>
+          <g class="constellation" fill="currentColor">
+            <g transform="translate(150 155)"><use href="#twinkle"/></g>
+            <g transform="translate(248 78)"><use href="#twinkle"/></g>
+            <g transform="translate(272 224)"><use href="#twinkle"/></g>
+            <g transform="translate(738 86)"><use href="#twinkle"/></g>
+            <g transform="translate(777 220)"><use href="#twinkle"/></g>
+            <g transform="translate(862 137)"><use href="#twinkle"/></g>
+          </g>
+        </g>
+      </svg>
+    </button>
     <div class="foot-cols">
       <p class="foot-name">Blink, presented by GroundUP</p>
       <p class="foot-links"><a href="#faq">FAQ</a><a href="#start">Install</a><a href="https://github.com/abhinv98/blink">GitHub</a><a href="https://github.com/abhinv98/blink/blob/main/README.md">README</a><a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Benchmark</a></p>
