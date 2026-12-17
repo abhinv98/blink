@@ -2,7 +2,7 @@
 
 Voice control for your Mac, presented by GroundUP. Hold a key, say what you want, let go, and Blink does it.
 
-[Website](https://use2blink.dev) · [Version tracker](https://use2blink.dev/progress/) · [Benchmarks](docs/benchmark.md)
+**[use2blink.dev](https://use2blink.dev/)** · [Release timeline](https://use2blink.dev/progress/) · [Benchmarks](docs/benchmark.md)
 
 "Go back to the GitHub tab." "Open the Kipling link." "Find pricing on this page." "Open Chrome and Opera GX side by side." "Show me my desktop and put a note on it about my folders." It works in any language.
 
@@ -109,7 +109,7 @@ Use `npm run report` to see which route hit the first execution failure in each 
 
 ### Updating the public tracker
 
-For each new package version, add a version link and matching article in the progress section of `site/index.html`. Move `data-current`, the “Now” label and `aria-current` to the new version. Keep earlier results linked to the commits that produced them. Update the next goal and run `npm test` to check that the tracker matches the package version.
+For each new package version, prepend a version link and matching article to the timeline in `site/progress/index.html`. Move `data-current`, the “Latest” label, the cover link and `aria-current` to the new version. Keep earlier results linked to the commits that produced them. Update the planned work and run `npm test` to check the timeline against the package version.
 
 ## License
 

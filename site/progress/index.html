@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Blink release notes and Mac benchmarks | GroundUP</title>
-  <meta name="description" content="Follow Blink’s macOS releases, see which voice control and safety tests passed, and check what the next WebVoyager benchmark will measure.">
+  <meta name="description" content="Explore Blink’s Mac releases, try its Enter-key safety checks, watch two browsers work in parallel and follow plans for local models with Ollama.">
   <link rel="canonical" href="https://use2blink.dev/progress/">
   <meta name="robots" content="max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Blink">
   <meta property="og:url" content="https://use2blink.dev/progress/">
   <meta property="og:title" content="Blink release notes and Mac benchmarks | GroundUP">
-  <meta property="og:description" content="Follow Blink’s macOS releases, see which voice control and safety tests passed, and check what the next WebVoyager benchmark will measure.">
-  <meta property="og:image" content="https://use2blink.dev/media/blink.png">
+  <meta property="og:description" content="Explore Blink’s Mac releases, try its Enter-key safety checks, watch two browsers work in parallel and follow plans for local models with Ollama.">
+  <meta property="og:image" content="https://use2blink.dev/media/progress.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Blink by GroundUP. Open-source voice control for Mac.">
+  <meta property="og:image:alt" content="Blink in progress. Release notes and test results for Blink on Mac.">
   <meta name="twitter:card" content="summary_large_image">
   <script type="application/ld+json">
   {
@@ -50,7 +50,7 @@
         "@id": "https://use2blink.dev/progress/#page",
         "url": "https://use2blink.dev/progress/",
         "name": "Blink release notes and Mac benchmarks | GroundUP",
-        "description": "Follow Blink’s macOS releases, see which voice control and safety tests passed, and check what the next WebVoyager benchmark will measure.",
+        "description": "Explore Blink’s Mac releases, try its Enter-key safety checks, watch two browsers work in parallel and follow plans for local models with Ollama.",
         "isPartOf": {
           "@id": "https://use2blink.dev/#website"
         },
@@ -68,6 +68,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/progress.css">
 </head>
 <body>
   <header class="top">
@@ -76,61 +77,119 @@
   </header>
 
   <main class="progress" id="progress" aria-labelledby="progress-h">
-    <div class="progress-top">
-      <h1 id="progress-h">Where Blink stands</h1>
-      <p>See what changed in each release, which tests passed and what we still need to prove on a real Mac.</p>
+    <div class="release-cover">
+      <div class="cover-type">
+        <h1 id="progress-h">Blink in<br>progress.</h1>
+        <p>What changed, how we tested it and what’s next for voice control on Mac.</p>
+        <a href="#v0-2-0" class="read-on"><span aria-hidden="true">↓</span> Latest release</a>
+      </div>
+      <svg class="echo" viewBox="0 0 820 540" aria-hidden="true">
+        <defs>
+          <rect id="island" width="550" height="278" rx="139"/>
+          <clipPath id="aperture"><path d="M155 139 Q275 18 395 139 Q275 260 155 139Z"/></clipPath>
+        </defs>
+        <g class="echoes" fill="var(--bg)" stroke="var(--ink)" stroke-width="3">
+          <use href="#island" transform="translate(620 163) rotate(21) translate(-275 -139)" fill="var(--ink)"/>
+          <use href="#island" transform="translate(595 173) rotate(18) translate(-275 -139)"/>
+          <use href="#island" transform="translate(570 183) rotate(15) translate(-275 -139)"/>
+          <use href="#island" transform="translate(545 193) rotate(12) translate(-275 -139)"/>
+          <use href="#island" transform="translate(520 203) rotate(9) translate(-275 -139)"/>
+          <use href="#island" transform="translate(495 213) rotate(6) translate(-275 -139)"/>
+          <use href="#island" transform="translate(470 223) rotate(3) translate(-275 -139)"/>
+          <use href="#island" transform="translate(445 233) translate(-275 -139)"/>
+          <use href="#island" transform="translate(420 243) rotate(-3) translate(-275 -139)"/>
+          <use href="#island" transform="translate(395 253) rotate(-6) translate(-275 -139)"/>
+          <use href="#island" transform="translate(370 263) rotate(-9) translate(-275 -139)"/>
+          <use href="#island" transform="translate(345 273) rotate(-12) translate(-275 -139)"/>
+        </g>
+        <g transform="translate(320 283) rotate(-15) translate(-275 -139)">
+          <use href="#island" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
+          <g class="iris" fill="var(--ink)">
+            <g clip-path="url(#aperture)">
+              <circle cx="275" cy="139" r="60"/>
+              <circle cx="294" cy="119" r="13" fill="var(--accent)"/>
+            </g>
+            <path d="M155 139 Q275 18 395 139 Q275 260 155 139Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>
+          </g>
+          <path class="sleepy" d="M155 123 Q275 222 395 123 M198 153l-17 28 M275 173v33 M352 153l17 28" fill="none" stroke="currentColor" stroke-width="17" stroke-linecap="round"/>
+        </g>
+      </svg>
     </div>
-    <div class="progress-body">
+
+    <div class="log">
       <nav class="versions" aria-label="Blink versions">
-        <a href="#v0-1-0">v0.1.0</a>
-        <a href="#v0-2-0" aria-current="true">v0.2.0 <span>Now</span></a>
-        <a href="#next">Next goal</a>
+        <p>Timeline</p>
+        <div class="track">
+          <a href="#v0-2-0" aria-current="location">v0.2.0 <span>Latest</span></a>
+          <a href="#v0-1-0">v0.1.0</a>
+          <a href="#next">Up next</a>
+          <img src="/logo.svg" alt="" width="40" height="18" class="cursor">
+        </div>
       </nav>
-      <div class="builds" aria-live="polite">
-        <article id="v0-1-0" class="build">
-          <div class="build-intro">
-            <p class="build-label">v0.1.0 · <time datetime="2026-12-16">16 Dec 2026</time></p>
-            <h2>Voice control on Mac</h2>
-            <p>Switch tabs, open apps and find text without an API key. For longer tasks, Blink can work through the Claude app or run helpers in separate browsers.</p>
-            <a href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub</a>
-          </div>
-          <ul class="checkpoints">
-            <li data-state="done"><strong>21 tests passed</strong><span>Command routing, focus, handwriting and the guided tour.</span></li>
-            <li data-state="done"><strong>12 desktop commands completed</strong><span>Some checks relied on tool responses. <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">See the run</a></span></li>
-            <li data-state="partial"><strong>8 of 11 web tasks passed</strong><span>We tested a subset of WebVoyager. <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/webvoyager-results.json">See results</a></span></li>
-          </ul>
-        </article>
+
+      <div class="chapters">
         <article id="v0-2-0" class="build" data-current>
-          <div class="build-intro">
-            <p class="build-label">v0.2.0 · <time datetime="2026-12-16">16 Dec 2026</time></p>
-            <h2>Before you hit Enter</h2>
-            <p>Blink checks the focused field. It can run a search right away, ask before sending a message and leave detected payments to you.</p>
-            <a href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View changes on GitHub</a>
-          </div>
-          <ul class="checkpoints">
-            <li data-state="done"><strong>31 tests passed</strong><span>The suite includes 28 examples of how Blink handles risky actions. <a href="https://github.com/abhinv98/blink/blob/aea93b3/test/action-policy.swift">See examples</a></span></li>
-            <li data-state="done"><strong>12 of 12 commands kept their routes</strong><span>Each saved command still uses the same local or model path. Blink logs which route hit the first failure.</span></li>
-            <li data-state="pending"><strong>Live Mac testing pending</strong><span>We still need to measure how often Blink gets the right result and how long it takes in real apps.</span></li>
-          </ul>
+          <div class="dateline"><span>v0.2.0</span> <time datetime="2026-12-16">16 December 2026</time><a href="#v0-2-0" aria-label="Link to Blink v0.2.0"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
+          <h2>Before you hit Enter</h2>
+          <p class="lede">“Press Enter” can start a search, send a message or place an order. Blink now checks which control has focus before it acts.</p>
+
+          <figure class="experiment">
+            <div class="stage-demo">
+              <div class="examples" role="group" aria-label="Choose a sample field" hidden>
+                <button type="button" aria-pressed="false">Search</button>
+                <button type="button" aria-pressed="true">Message</button>
+                <button type="button" aria-pressed="false">Payment</button>
+              </div>
+              <div class="mock">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <g hidden><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></g>
+                  <g><path d="M20 11a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 14-5Z"/></g>
+                  <g hidden><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20m-16 5h4"/></g>
+                </svg>
+                <span>See you at six.</span><button type="button" aria-label="Simulate pressing Enter" hidden>↵</button>
+              </div>
+              <p role="status"><strong>Ask first</strong> Blink waits for permission to send.</p>
+            </div>
+            <figcaption>Choose a field to see how Blink responds to Enter. These examples come from the <a href="https://github.com/abhinv98/blink/blob/aea93b3/test/action-policy.swift">safety tests</a>. Nothing is sent or purchased.</figcaption>
+          </figure>
+
+          <h3>What we checked</h3>
+          <p>At release, 31 tests passed. The safety checks covered 28 examples, including a search field, a message box and a payment button. All 12 saved commands kept their original route through local actions or Claude.</p>
+          <p>Blink also records which route first failed. We still need to measure how often these checks work in live Mac apps and how much time they add.</p>
+          <a class="source" href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View the changes on GitHub</a>
         </article>
+
+        <article id="v0-1-0" class="build">
+          <div class="dateline"><span>v0.1.0</span> <time datetime="2026-12-16">16 December 2026</time><a href="#v0-1-0" aria-label="Link to Blink v0.1.0"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
+          <h2>Voice control for Mac</h2>
+          <p class="lede">Hold Right Option, say “Go back to the GitHub tab” and let go. Blink can switch tabs, open apps and find text without an API key.</p>
+          <figure>
+            <video controls playsinline muted preload="none" poster="/media/parallel-poster.jpg" width="1280" height="584" aria-label="Silent recording of Blink running two browser tasks side by side" src="/media/parallel.mp4"></video>
+            <figcaption>One spoken command on a Mac mini. Chrome plays a browser game while Opera GX completes a handwriting challenge.</figcaption>
+          </figure>
+          <h3>How the first build performed</h3>
+          <p>We passed 21 tests covering command routing, focus, handwriting and the guided tour. Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">12 desktop commands</a>. Some checks relied on tool responses, so we couldn’t verify every outcome on screen.</p>
+          <p>On a subset of WebVoyager, Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/webvoyager-results.json">8 of 11 web tasks</a>. The median task took 16 seconds and cost $0.04.</p>
+          <a class="source" href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub</a>
+        </article>
+
         <article id="next" class="build">
-          <div class="build-intro">
-            <p class="build-label">Next goal · Planned</p>
-            <h2>Prove it in real apps</h2>
-            <p>Can Blink catch risky actions without slowing down everyday commands? We’ll compare both versions on the same Mac and publish the misses alongside the wins.</p>
-            <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Read the benchmark method</a>
-          </div>
-          <ul class="checkpoints">
-            <li data-state="pending"><strong>Replay 12 desktop commands</strong><span>Check the result on screen and compare median and slowest response times.</span></li>
-            <li data-state="pending"><strong>Test three uses of Enter</strong><span>Verify search, message confirmation and payment handoff in test forms using dummy data.</span></li>
-            <li data-state="pending"><strong>Run 26 WebVoyager tasks</strong><span>Publish successes, failures and cost per task for the full Blink test set.</span></li>
-          </ul>
+          <div class="dateline"><span>Up next</span> Planned<a href="#next" aria-label="Link to planned work"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
+          <h2>Choose your model</h2>
+          <p class="lede">Our next goal is to let you run a model on your Mac with Ollama or choose a cloud provider. Everyday commands should keep working with no model at all.</p>
+          <h3>What we’ll measure next</h3>
+          <ol class="research">
+            <li><strong>12</strong><div><b>Desktop commands</b>Replay each command on the same Mac. Check what changed on screen and compare median and slowest response times.</div></li>
+            <li><strong>3</strong><div><b>Uses of Enter</b>Check that Blink runs a search, asks before sending a message and leaves payments to you. Use test forms with dummy data.</div></li>
+            <li><strong>26</strong><div><b>WebVoyager tasks</b>Publish which tasks succeeded, where Blink got stuck and what each attempt cost.</div></li>
+          </ol>
+          <a class="source" href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Read the benchmark method</a>
         </article>
       </div>
     </div>
-    <div class="progress-foot">
-      <p>Want to build Blink with us?</p>
-      <a class="pill-btn pill-small" href="https://github.com/abhinv98/blink/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22">Find a task on GitHub</a>
+    <div class="join">
+      <h2>Build Blink with us.</h2>
+      <a class="pill-btn" href="https://github.com/abhinv98/blink/issues">Explore GitHub issues <span aria-hidden="true">↗</span></a>
     </div>
   </main>
 
