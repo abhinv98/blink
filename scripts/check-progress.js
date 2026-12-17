@@ -6,12 +6,12 @@ import { runInNewContext } from "node:vm";
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const home = readFileSync("site/index.html", "utf8");
 const html = readFileSync("site/progress/index.html", "utf8");
-assert.doesNotMatch(home, /id="progress"|src="[^"]*progress\.js"/);
+assert.doesNotMatch(home, /id="progress"|src="[^"]*progress\.js(\?[^"]*)?"/);
 assert.match(home, /href="\/progress\/">Progress/);
 assert.match(home, /href="\/progress\/#next"/);
 assert.match(html, /<main class="progress" id="progress"/);
 assert.match(html, /href="\/progress\/" aria-current="page"/);
-assert.match(html, /src="\/progress\.js"/);
+assert.match(html, /src="\/progress\.js(\?[^"]*)?"/);
 for (const [hash, expected] of [["#progress", ""], ["#v0-1-0", "#v0-1-0"], ["#next", "#next"], ["#why", null]]) {
   let target = null;
   const location = { hash, search: "?ref=test", replace(url) { target = url; } };
