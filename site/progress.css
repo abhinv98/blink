@@ -19,9 +19,15 @@
 .iris, .sleepy { transform-origin: 275px 139px; }
 .sleepy { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
+  .gaze { transition: translate .17s ease-out; }
+  .cover-eye, .echoes > g {
+    transform-origin: 320px 283px;
+    transition-property: translate, rotate;
+    transition-duration: calc(.3s + var(--layer, 0) * .038s);
+    transition-timing-function: var(--ease);
+  }
   /* Each outline pivots around the front eye. Motion travels from front to back. */
   .echoes > g {
-    transform-origin: 320px 283px;
     animation: ripple 6s cubic-bezier(.45, 0, .55, 1) infinite;
     animation-delay: calc(var(--layer) * 46ms - .55s);
   }

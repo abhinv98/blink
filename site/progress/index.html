@@ -67,10 +67,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=footer1">
-  <link rel="stylesheet" href="/progress.css?v=motion1">
-  <script defer src="/brand.js"></script>
-  <script defer src="/footer.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=eyes1">
+  <link rel="stylesheet" href="/progress.css?v=eyes1">
+  <script defer src="/brand.js?v=eyes1"></script>
+  <script type="module" src="/footer.js?v=eyes1"></script>
 </head>
 <body>
   <header class="top">
@@ -82,7 +82,7 @@
     <div class="release-cover">
       <div class="cover-type">
         <h1 id="progress-h">Blink in<br>progress.</h1>
-        <p>What changed, how we tested it and what’s next for voice control on Mac.</p>
+        <p>What changed, how I tested it and what’s next for voice control on Mac.</p>
         <a href="#v0-2-0" class="read-on"><span aria-hidden="true"><svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></span> Latest release</a>
       </div>
       <svg class="echo" viewBox="0 0 820 540" aria-hidden="true">
@@ -104,17 +104,19 @@
           <g style="--layer: 2"><use href="#island" transform="translate(370 263) rotate(-9) translate(-275 -139)"/></g>
           <g style="--layer: 1"><use href="#island" transform="translate(345 273) rotate(-12) translate(-275 -139)"/></g>
         </g>
-        <g transform="translate(320 283) rotate(-15) translate(-275 -139)">
+        <g class="cover-eye"><g transform="translate(320 283) rotate(-15) translate(-275 -139)">
           <use href="#island" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
           <g class="iris" fill="var(--ink)">
             <g clip-path="url(#aperture)">
-              <circle cx="275" cy="139" r="60"/>
-              <circle cx="294" cy="119" r="13" fill="var(--accent)"/>
+              <g class="gaze">
+                <circle cx="275" cy="139" r="60"/>
+                <circle cx="294" cy="119" r="13" fill="var(--accent)"/>
+              </g>
             </g>
             <path d="M155 139 Q275 18 395 139 Q275 260 155 139Z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/>
           </g>
           <path class="sleepy" d="M155 123 Q275 222 395 123 M198 153l-17 28 M275 173v33 M352 153l17 28" fill="none" stroke="currentColor" stroke-width="17" stroke-linecap="round"/>
-        </g>
+        </g></g>
       </svg>
     </div>
 
@@ -155,9 +157,9 @@
             <figcaption>Choose a field to see how Blink responds to Enter. These examples come from the <a href="https://github.com/abhinv98/blink/blob/aea93b3/test/action-policy.swift">safety tests</a>. Nothing is sent or purchased.</figcaption>
           </figure>
 
-          <h3>What we checked</h3>
+          <h3>What I checked</h3>
           <p>At release, 31 tests passed. The safety checks covered 28 examples, including a search field, a message box and a payment button. All 12 saved commands kept their original route through local actions or Claude.</p>
-          <p>Blink also records which route first failed. We still need to measure how often these checks work in live Mac apps and how much time they add.</p>
+          <p>Blink also records which route first failed. I still need to measure how often these checks work in live Mac apps and how much time they add.</p>
           <a class="source" href="https://github.com/abhinv98/blink/commit/aea93b3295b19e81c1a0b039f50d12b61bf185ea">View the changes on GitHub<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </article>
 
@@ -170,7 +172,7 @@
             <figcaption>One spoken command on a Mac mini. Chrome plays a browser game while Opera GX completes a handwriting challenge.</figcaption>
           </figure>
           <h3>How the first build performed</h3>
-          <p>We passed 21 tests covering command routing, focus, handwriting and the guided tour. Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">12 desktop commands</a>. Some checks relied on tool responses, so we couldn’t verify every outcome on screen.</p>
+          <p>Blink passed 21 tests covering command routing, focus, handwriting and the guided tour. Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/parity-results.json">12 desktop commands</a>. Some checks relied on tool responses, so I couldn’t verify every outcome on screen.</p>
           <p>On a subset of WebVoyager, Blink completed <a href="https://github.com/abhinv98/blink/blob/ac5ab84/bench/webvoyager-results.json">8 of 11 web tasks</a>. The median task took 16 seconds and cost $0.04.</p>
           <a class="source" href="https://github.com/abhinv98/blink/tree/ac5ab8420318992a839db3194c64eba20d0cea11">Browse v0.1.0 on GitHub<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
         </article>
@@ -178,8 +180,8 @@
         <article id="next" class="build">
           <div class="dateline"><span>Up next</span> Planned<a href="#next" aria-label="Link to planned work"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
           <h2>Choose your model</h2>
-          <p class="lede">Our next goal is to let you run a model on your Mac with Ollama or choose a cloud provider. Everyday commands should keep working with no model at all.</p>
-          <h3>What we’ll measure next</h3>
+          <p class="lede">My next goal is to let you run a model on your Mac with Ollama or choose a cloud provider. Everyday commands should keep working with no model at all.</p>
+          <h3>What I’ll measure next</h3>
           <ol class="research">
             <li><strong>12</strong><div><b>Desktop commands</b>Replay each command on the same Mac. Check what changed on screen and compare median and slowest response times.</div></li>
             <li><strong>3</strong><div><b>Uses of Enter</b>Check that Blink runs a search, asks before sending a message and leaves payments to you. Use test forms with dummy data.</div></li>
@@ -190,46 +192,27 @@
       </div>
     </div>
     <div class="join">
-      <h2>Build Blink with us.</h2>
+      <h2>Build Blink with me.</h2>
       <a class="pill-btn" href="https://github.com/abhinv98/blink/issues">Explore GitHub issues <svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
     </div>
   </main>
 
   <footer class="foot" id="footer">
-    <button class="foot-mark" type="button" aria-label="Starry eye" aria-pressed="false" disabled>
-      <svg viewBox="0 0 1000 300" aria-hidden="true">
-        <defs>
-          <path id="foot-lids" d="M330 120 Q500 236 670 120 Q500 236 330 120Z"/>
-          <clipPath id="foot-aperture"><use href="#foot-lids"/></clipPath>
-          <path id="twinkle" d="M0 -48 Q5 -5 44 0 Q5 5 0 48 Q-5 5 -44 0 Q-5 -5 0 -48Z"/>
-        </defs>
-        <g id="foot-face">
-          <g clip-path="url(#foot-aperture)">
-            <g class="foot-iris" transform="translate(500 150)">
-              <circle r="76" fill="currentColor"/>
-              <circle class="shine" cx="23" cy="-23" r="16"/>
-              <use class="wish" href="#twinkle"/>
-            </g>
-          </g>
-          <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
-            <use href="#foot-lids" stroke-width="25"/>
-            <path class="foot-lashes" d="M380 168 L360 210 M500 188 L500 236 M620 168 L640 210" stroke-width="22"/>
-          </g>
-        </g>
-        <g class="starry">
-          <rect width="1000" height="300" fill="var(--accent)"/>
-          <use href="#foot-face"/>
-          <g class="constellation" fill="currentColor">
-            <g transform="translate(150 155)"><use href="#twinkle"/></g>
-            <g transform="translate(248 78)"><use href="#twinkle"/></g>
-            <g transform="translate(272 224)"><use href="#twinkle"/></g>
-            <g transform="translate(738 86)"><use href="#twinkle"/></g>
-            <g transform="translate(777 220)"><use href="#twinkle"/></g>
-            <g transform="translate(862 137)"><use href="#twinkle"/></g>
-          </g>
-        </g>
-      </svg>
-    </button>
+    <div class="foot-mark" role="group" aria-roledescription="carousel" aria-label="Blink eyes">
+      <div class="eye-track">
+        <canvas aria-hidden="true" width="1284" height="356"></canvas>
+        <button class="eye-center" type="button" aria-label="Starry eye" aria-pressed="false" hidden></button>
+      </div>
+      <div class="eye-controls" hidden>
+        <button type="button" aria-label="Previous eye" data-step="-1">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg>
+        </button>
+        <span aria-live="polite" aria-atomic="true"></span>
+        <button type="button" aria-label="Next eye" data-step="1">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+        </button>
+      </div>
+    </div>
     <div class="foot-cols">
       <p class="foot-name">Blink, presented by GroundUP</p>
       <p class="foot-links"><a href="https://github.com/abhinv98/blink">GitHub</a><a href="https://github.com/abhinv98/blink/blob/main/README.md">README</a><a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Benchmark</a></p>
@@ -237,6 +220,7 @@
       <a class="pill-btn pill-small" href="/">Back to Blink</a>
     </div>
   </footer>
+  <script src="/gaze.js"></script>
   <script src="/progress.js?v=cbece62"></script>
 </body>
 </html>

@@ -66,3 +66,36 @@
   });
   if (!location.hash || location.hash === "#top") play();
 })();
+
+// Each navigation label has a little drawing and a matching gesture.
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const gestures = {
+    "#why": ["M6 7C6 0 18 0 18 7C18 12 12 10 12 15 M12 20v.2", "rotate(-11deg)", "rotate(5deg)"],
+    "#try": ["M5 3L21 11L14 13L18 20L15 22L11 15L6 20Z", "translateY(3px) scale(.88)", "translateY(-2px) scale(1.08)"],
+    "#speed": ["M2 8H12 M5 12H22 M2 16H9", "translateX(-4px)", "translateX(6px) skewX(-16deg)"],
+    "#proof": ["M3 12L9 18L21 5", "translateY(-3px)", "scale(1.1,.86)"],
+    "/progress/": ["M2 19H8V13H15V7H21V3", "translateY(-2px)", "translateY(-5px)"],
+    "github.com": ["M6 3a2 2 0 1 0 .01 0 M6 7V17 M6 17a2 2 0 1 0 .01 0 M6 16C6 10 18 15 18 7 M18 7a2 2 0 1 0 -.01 0", "translateX(-3px) rotate(-4deg)", "translateX(3px) rotate(4deg)"]
+  };
+  for (const link of document.querySelectorAll(".top-links a")) {
+    const key = link.hash || (link.hostname === "github.com" ? link.hostname : link.pathname);
+    if (!gestures[key] || !link.animate) continue;
+    const [path, first, second] = gestures[key];
+    const word = document.createElement("span");
+    word.textContent = link.textContent;
+    link.replaceChildren(word);
+    link.insertAdjacentHTML("beforeend", `<svg aria-hidden="true" viewBox="-5 -5 34 34" width="28" height="28">
+      <circle cx="12" cy="12" r="17" fill="var(--accent)"/>
+      <path d="${path}" pathLength="1" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </svg>`);
+    const drawing = link.querySelector("path");
+    function play() {
+      if (reduce.matches) return;
+      word.animate({ transform: ["none", first, second, "none"] }, { duration: 540, easing: "ease-in-out" });
+      drawing.animate({ strokeDashoffset: [1, 0] }, { duration: 480, easing: "ease-out" });
+    }
+    link.addEventListener("pointerenter", play);
+    link.addEventListener("focus", play);
+  }
+})();
