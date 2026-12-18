@@ -95,9 +95,9 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   if (e.event === "ready") { console.log(`Listening on ${e.mic ?? e.source} (${e.sampleRate} Hz, ${e.channels} channel${e.channels === 1 ? "" : "s"}). Nothing on the Mac is controlled.`); showPrompt(); }
   if (e.event === "error") console.log(`voice lab: ${e.error}`);
   if (e.event === "level") {
-    silentSeconds = e.silentPct === 100 ? silentSeconds + 1 : 0;
+    silentSeconds = e.silentPct === 100 || e.peakDb < -50 ? silentSeconds + 1 : 0;
     if (e.peakDb > -45 && !heardSound) { heardSound = true; console.log(`\x1b[2m   (sound from the mic: ${e.peakDb} dB)\x1b[0m`); }
-    if (silentSeconds === 6 && !heardSound) console.log("   The mic is sending pure silence. If you're talking, its mic isn't active: in System Settings → Sound → Input pick the earbuds again (or another mic), or reconnect them, then run this again.");
+    if (silentSeconds === 6) console.log(`   The mic isn't picking up a voice (loudest sound in the last 6 s: ${e.peakDb} dB; speech into a headset is usually -30 to -10 dB). If you're talking: check the earbuds aren't muted, then in System Settings → Sound → Input pick them again and watch the level bar move as you speak, or reconnect them. Then run this again.`);
   }
   if (e.event === "mic_restart") console.log(`\x1b[2m   (microphone restarted: ${e.reason}; now ${e.sampleRate} Hz)\x1b[0m`);
   if (e.event === "hold") process.stdout.write(`   … waiting (sentence looks unfinished${e.word ? `: "${e.word}"` : ""})\n`);
