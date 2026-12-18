@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { contactHandler } from "../site/api/contact.js";
 
 const fields = { name: "Lee", email: "lee@example.org", message: "Question about Blink" };
-async function run(body = fields, overrides = {}, store = async () => {}) {
+async function run(body = fields, overrides = {}, store: (record: unknown) => Promise<void> = async () => {}) {
   const req = { method: "POST", headers: { origin: "https://use2blink.dev", "content-type": "application/json" }, body, ...overrides };
   const response = { setHeader() {}, status(code: number) { return { json(data: object) { return { code, ...data }; } }; } };
   return contactHandler(store)(req, response);

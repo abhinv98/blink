@@ -13,6 +13,8 @@
     "start": "node src/main.ts",
     "text": "node src/main.ts --text",
     "test": "node --test test/*.test.ts && node scripts/check-progress.js",
+    "typecheck": "tsc -p .",
+    "check": "npm run typecheck && npm test",
     "report": "node src/report.ts",
     "blink": "node scripts/blink.js",
     "watch": "node src/report.ts --watch",
@@ -29,5 +31,9 @@
   },
   "bin": {
     "blink": "scripts/blink.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^5.9.3"
   }
 }
