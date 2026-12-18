@@ -199,6 +199,8 @@ function writeAudit(a: Audit) {
   appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n", { mode: 0o600 }); // your words: readable by you only
 }
 
+const COUNT_TABS = /^(?:(?:can|could) you )?(?:please )?(?:(?:tell|show) me )?(?:how many|the number of)\b.{0,40}\btabs?\b/i;
+const LIST_APPS = /^(?:(?:can|could) you )?(?:please )?(?:(?:what|which)\b.{0,30}\b(?:apps|applications|programs)\b.{0,25}\b(?:running|open|active)\b|(?:list|show(?: me)?|tell me)\b.{0,20}\b(?:running|open|active)?\s*(?:apps|applications|programs)\b(?!.*\b(?:folder|store)\b))/i;
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
 const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 
@@ -287,6 +289,20 @@ async function run(h: Heard, task: Task) {
     console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0 - waited)}ms (not counting ${sec(waited)} waiting for you)`)}`);
     return;
   }
+  // "How many tabs do I have?", "what apps are running?": Blink can read these itself, so no model guesses at them.
+  const ask4 = canvasOpen ? null : COUNT_TABS.test(h.text) ? "tabs" : LIST_APPS.test(h.text) ? "apps" : null;
+  if (ask4) {
+    const browser = currentBrowser(h.text, front);
+    const r: Reply = ask4 === "tabs" ? await native.call("tabs", { app: browser }) : await native.call("apps");
+    const names = ((ask4 === "tabs" ? r.tabs : r.apps) as (string | { name: string })[] | undefined ?? []).map((x) => (typeof x === "string" ? x : x.name));
+    const msg = !r.ok ? `Couldn't read that: ${r.error}` : ask4 === "tabs" ? `${names.length} tab${names.length === 1 ? "" : "s"} open in ${String(r.app ?? browser ?? "the browser")}'s front window.`
+      : `Running: ${names.join(", ")}.`;
+    native.hud(msg, r.ok ? "done" : "error");
+    writeAudit({ ...base, path: "fast", ok: r.ok, result: msg, steps: [{ action: ask4, target: ask4 === "tabs" ? browser ?? "" : "", at: 0, ms: r.ms, ok: r.ok, error: r.error }],
+      t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+    console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+    return;
+  }
   const plan = canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
   if (plan) {
     native.hud(plan.label, "fast");
@@ -340,7 +356,7 @@ async function run(h: Heard, task: Task) {
   lastClaude = me;
   // Questions about a page: read it now, in parallel with the snapshot, so the model can answer in one call.
   const target = namedApp(h.text) ?? currentApp(front);
-  const pageP = !forDesktop && target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
+  const pageP = !forDesktop && target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text) && !/\b(tabs?|apps?|applications?)\b/i.test(h.text)
     ? native.call("text", { app: target, max: 6000, settle: true }, 3500) : undefined;
   const first = brains.decide(tier, [], {}).candidates[0];
   if (first && !first.upgrade) brains.engine(first).prewarmFor(h.text); // helpers start now, while the main agent is still planning

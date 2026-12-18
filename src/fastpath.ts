@@ -106,6 +106,8 @@ export function fastPlan(raw: string): Plan | null {
   let m = t.match(/^(?:go back to|back to|return to|go to|switch to|switch back to|open|show)(?: the| my)? (.+?) tab$/);
   // "open a fresh tab" / "open up a blank tab" ask for a new tab, not one whose title has "fresh" in it: a model's call.
   if (m && /^(?:up |a |an |another\b|one more\b|new\b)/.test(m[1]) && m[1] !== "new") return null;
+  // A tab title is a few words: a long, misheard sentence that happens to end in "tab" is a model's call.
+  if (m && m[1].split(" ").length > 5) return null;
   if (m && m[1] !== "new" && m[1] !== "next" && m[1] !== "previous" && m[1] !== "last") {
     return { label: `Switch to ${m[1]} tab`, steps: [{ cmd: "switch_tab", args: { query: m[1] } }] };
   }
