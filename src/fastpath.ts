@@ -104,6 +104,8 @@ export function fastPlan(raw: string): Plan | null {
 
   // "go to the twitch tab": switch to an open tab instead of opening anything
   let m = t.match(/^(?:go back to|back to|return to|go to|switch to|switch back to|open|show)(?: the| my)? (.+?) tab$/);
+  // "open a fresh tab" / "open up a blank tab" ask for a new tab, not one whose title has "fresh" in it: a model's call.
+  if (m && /^(?:up |a |an |another\b|one more\b|new\b)/.test(m[1]) && m[1] !== "new") return null;
   if (m && m[1] !== "new" && m[1] !== "next" && m[1] !== "previous" && m[1] !== "last") {
     return { label: `Switch to ${m[1]} tab`, steps: [{ cmd: "switch_tab", args: { query: m[1] } }] };
   }
@@ -133,7 +135,16 @@ export function fastPlan(raw: string): Plan | null {
   }
 
   m = raw.trim().match(/^(?:type|write)\s+(.+)$/i);
-  if (m) return { label: `Type “${m[1]}”`, steps: [{ cmd: "type", args: { text: m[1] } }] };
+  if (m) {
+    // "type ls into the terminal": the last words name where, not what. Only for app names, so "type I'm going into
+    // the city" is still typed whole. The shared policy then refuses a terminal before anything is typed.
+    const into = m[1].match(TYPE_INTO);
+    if (into) {
+      const app = TYPE_TARGETS[into[2].toLowerCase().replace(/\s+/g, " ")];
+      return { label: `Type “${into[1]}” in ${app}`, steps: [{ cmd: "type", args: { text: into[1], app } }] };
+    }
+    return { label: `Type “${m[1]}”`, steps: [{ cmd: "type", args: { text: m[1] } }] };
+  }
 
   m = t.match(/^(?:press|hit)(?: the)? (.+?)(?: key)?$/);
   if (m) {
@@ -194,6 +205,13 @@ function everyday(t: string): Plan | null {
 }
 
 // Spoken app names to real ones.
+const TYPE_TARGETS: Record<string, string> = {
+  terminal: "Terminal", iterm: "iTerm2", iterm2: "iTerm2", warp: "Warp", ghostty: "Ghostty", alacritty: "Alacritty", kitty: "kitty", wezterm: "WezTerm",
+  notes: "Notes", textedit: "TextEdit", "text edit": "TextEdit", pages: "Pages", mail: "Mail", messages: "Messages", slack: "Slack",
+  safari: "Safari", chrome: "Google Chrome", "google chrome": "Google Chrome", word: "Microsoft Word", "microsoft word": "Microsoft Word",
+};
+const TYPE_INTO = new RegExp(`^(.+?)\\s+(?:in|into|inside)\\s+(?:the |my )?(${Object.keys(TYPE_TARGETS).join("|")})(?: app| window)?[.!]?$`, "i");
+
 export function appName(spoken: string): string {
   const s = normalize(spoken).replace(/^(the|my)\s+/, "");
   if (/^(google )?chrome$/.test(s)) return "Google Chrome";
