@@ -53,7 +53,7 @@
 .chapter-track::before, .chapter-track::after { content: ""; position: absolute; left: 0; top: 7px; height: 1px; border-radius: var(--pill); }
 .chapter-track::before { right: 0; background: #b5c4b9; }
 .chapter-track::after { top: 6px; height: 3px; width: calc(var(--read, 0) * (100% - 34px) + 17px); background: var(--ink); }
-.chapter-cursor { position: absolute; top: 0; left: calc(var(--read, 0) * (100% - 34px)); width: 34px; height: 15px; }
+.chapter-cursor { position: absolute; z-index: 1; top: 0; left: calc(var(--read, 0) * (100% - 34px)); width: 34px; height: 15px; }
 .chapter-cursor img { width: 34px; height: 15px; }
 .no-js .chapter-track { display: none; }
 
