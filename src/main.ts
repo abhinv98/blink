@@ -16,6 +16,8 @@ import { executePlan, handOff } from "./fastrun.ts";
 import { runModelTask, modelOutcome } from "./orchestrate.ts";
 import { installLocalOnlyGuard } from "./netguard.ts";
 import { fenced } from "./policy.ts";
+import { isProfileCommand, profileCommand } from "./profiles.ts";
+import { chromeProfilesInOrder, installedApps } from "./names.ts";
 import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
@@ -289,6 +291,17 @@ async function run(h: Heard, task: Task) {
     console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0 - waited)}ms (not counting ${sec(waited)} waiting for you)`)}`);
     return;
   }
+  // Chrome profiles: listed and opened by Blink itself, matched against the real profile list (src/profiles.ts).
+  if (!canvasOpen && isProfileCommand(h.text)) {
+    const pr = await profileCommand(h.text, { native, ask, task, focus, dry: DRY });
+    if (pr) {
+      native.hud(pr.message, pr.ok ? "done" : "error");
+      writeAudit({ ...base, path: "fast", ok: pr.ok, result: pr.message, steps: pr.run?.steps ?? [], outcome: pr.run?.outcome, task: taskRecord(task),
+        t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+      console.log(`${pr.ok ? "⚡" : "✕"} ${pr.message}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+      return;
+    }
+  }
   // "How many tabs do I have?", "what apps are running?": Blink can read these itself, so no model guesses at them.
   const ask4 = canvasOpen ? null : COUNT_TABS.test(h.text) ? "tabs" : LIST_APPS.test(h.text) ? "apps" : null;
   if (ask4) {
@@ -454,6 +467,12 @@ async function stopAll(h: Heard) {
     steps: [{ action: "interrupt", target: busy ? `${busy.provider}:${busy.model}` : "", at: 0, ms: Date.now() - at, ok: true }], t: { routeMs: 0, actionsDoneMs: Date.now() - at, afterStoppedMs: Date.now() - (h.lastPartial ?? at) } });
 }
 native.on("emergency_stop", () => void stopAll({ text: "emergency stop", input: "shortcut", final: Date.now() }));
+// Words speech recognition should expect: Chrome profile names, running and installed app names, Blink's own name.
+function speechHints(): string[] {
+  const profiles = chromeProfilesInOrder().map((p) => p.name);
+  const apps = [...appNames, ...installedApps()].filter((n) => !/^(com\.|\.)/.test(n));
+  return [...new Set(["Blink", ...profiles, ...apps].map((s) => s.trim()).filter((s) => s.length > 1 && s.length < 40))].slice(0, 100);
+}
 let fragment: Heard | null = null;
 let lastClaude: { text: string; final: number; superseded: boolean; stopped?: boolean } | null = null; // the latest request sent to a model
 const GREETING = /^(hello|hi|hey|thanks|thank you|ok|okay|yes|no|yeah|hmm|um|uh|listen)( listen)*$/;
@@ -545,7 +564,7 @@ native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.
 if (VOICE) {
   console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
   const [r, werr] = await Promise.all([
-    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY }, 120000),
+    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY, hints: speechHints() }, 120000),
     process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
   ]);
   if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);

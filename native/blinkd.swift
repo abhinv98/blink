@@ -113,6 +113,8 @@ final class Listener {
     var finished = true
     var extended = false
     var pttActive = false
+    // Names the recogniser should favour (installed apps, Chrome profiles): it doesn't know "ecultify" or "Kiro".
+    var hints: [String] = []
     let mode: String
     let silenceMs: Int
     var watchdog: Timer?
@@ -303,6 +305,7 @@ final class Listener {
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
         req.taskHint = .dictation
         req.addsPunctuation = false
+        req.contextualStrings = hints
         lock.lock()
         request?.endAudio(); task?.cancel()
         request = req
@@ -1412,8 +1415,14 @@ func handle(_ msg: [String: Any]) {
         if msg["on"] as? Bool == false { DispatchQueue.main.async { listener?.stop() }; reply(); return }
         let l = Listener(locale: msg["locale"] as? String ?? "en-US", silenceMs: msg["silenceMs"] as? Int ?? 550, mode: msg["mode"] as? String ?? "ptt")
         l.onDeviceOnly = msg["onDeviceOnly"] as? Bool ?? false
+        l.hints = (msg["hints"] as? [String] ?? []).prefix(100).map { $0 }
         listener = l
         l.start { err in if let err { reply(error: err) } else { reply() } }
+    case "speech_hints":
+        // New names (an app installed, a profile added): used from the next phrase on.
+        let h = (msg["hints"] as? [String] ?? []).prefix(100).map { $0 }
+        DispatchQueue.main.async { listener?.hints = h }
+        reply()
     case "quit":
         reply(); exit(0)
     default:

@@ -121,6 +121,9 @@ export function fastPlan(raw: string): Plan | null {
     const url = m[2] === "youtube" ? `https://www.youtube.com/results?search_query=${q}` : `https://www.google.com/search?q=${q}`;
     return { label: `Search ${m[2] ?? "Google"}: ${m[1]}`, steps: [{ cmd: "open_url", args: { url } }] };
   }
+  // "open the hero app, spelt K I R O": the spelled letters are the app (matched to an installed app in fastrun.ts).
+  m = t.match(/^(?:open|launch|start)\b.*\b(?:spelt|spelled|spelling|spell)\s+(?:it\s+|as\s+)?((?:[a-z]\b\s*){2,}|[a-z0-9]{2,})$/);
+  if (m) { const name = m[1].replace(/\s+/g, ""); return { label: `Open ${name}`, steps: [{ cmd: "open_app", args: { name } }] }; }
   m = t.match(/^(?:open|launch|start|switch to|go to|show)(?: up)? (.+)$/);
   if (m) {
     const target = m[1];

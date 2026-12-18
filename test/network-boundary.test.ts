@@ -26,7 +26,9 @@ async function runBlink(config: Record<string, string>, lines: string[], ollamaR
   const log = path.join(home, "connections.txt");
   writeFileSync(path.join(home, "config.json"), JSON.stringify(config));
   writeFileSync(log, "");
-  const env = { ...process.env, BLINK_HOME: home, BLINK_KEYCHAIN: "off", BLINK_DRY: "1", BLINK_LOG: path.join(home, "audit.jsonl"), BLINK_OLLAMA_URL: ollama.url,
+  // Only this test's settings: none inherited from the shell running the tests.
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("BLINK_")));
+  const env = { ...inherited, BLINK_HOME: home, BLINK_KEYCHAIN: "off", BLINK_DRY: "1", BLINK_LOG: path.join(home, "audit.jsonl"), BLINK_OLLAMA_URL: ollama.url,
     BLINK_OPENAI_URL: cloud.url.replace("127.0.0.1", "127.0.0.3"), OPENAI_API_KEY: "sk-test-not-real-000000", BLINK_CONNECTION_LOG: log, BLINK_RETRY_DELAY_MS: "0", BLINK_INTENT: "0" };
   delete (env as Record<string, string | undefined>).ANTHROPIC_API_KEY;
   const child = spawn(process.execPath, ["--import", path.resolve("test/helpers/record-connections.mjs"), "src/main.ts", "--text"], { env, stdio: ["pipe", "pipe", "pipe"] });

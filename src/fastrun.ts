@@ -7,6 +7,7 @@ import type { Step } from "./trace.ts";
 import { checkStep, type Origin } from "./policy.ts";
 import type { Task } from "./task.ts";
 import { before, check, outcome, type Check, type Outcome } from "./verify.ts";
+import { resolveApp } from "./names.ts";
 
 export type FastRun = { steps: (Step & { check?: Check; uncertain?: boolean })[]; error?: string; waited: number; uncertain: boolean; switchedTab?: string; label: string; outcome: Outcome };
 type FocusLike = { ensure(): Promise<{ ok: boolean; switchedTo?: string; error?: string }> };
@@ -22,6 +23,14 @@ export async function executePlan(plan: Plan, o: {
     if (s.cmd === "press_text") s.args = { ...s.args, app: s.args?.app ?? o.app };
     // a site or search opens in the browser you're using, not just the system default
     if (s.cmd === "open_url" && !s.args?.app && o.browser) s.args = { ...s.args, app: o.browser };
+  }
+  // Spoken app names are matched to installed apps ("hero spelt K I R O" is Kiro). "open app" names no app.
+  for (const s of plan.steps) {
+    if (s.cmd !== "open_app" || typeof s.args?.name !== "string" || s.args.profile) continue;
+    const r = resolveApp(s.args.name);
+    if ("generic" in r) return { label: plan.label, error: "Which app? Say its name.", waited: 0, uncertain: false, outcome: "failed",
+      steps: [{ action: "open_app", target: s.args.name, at: 0, ms: 0, ok: false, check: "failed", error: "Which app? Say its name." }] };
+    if ("name" in r && r.changed) s.args = { ...s.args, name: r.name };
   }
   // The whole plan is checked before its first step, so a refused later step can't leave the first ones half done.
   const said = o.userCommand ?? o.task?.userCommand ?? "";

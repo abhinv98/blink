@@ -7,6 +7,7 @@ import { recordUsage, costOf, canSpend, limits, hold, type CostSource } from "./
 import { redact } from "./providers/types.ts";
 import { checkStep, fenced, type Origin } from "./policy.ts";
 import { Task } from "./task.ts";
+import { resolveApp } from "./names.ts";
 export { fenced, terminalFence, scriptFence, urlFence, PRIVATE_APPS } from "./policy.ts";
 import { envWithout } from "./providers/keys.ts";
 import { z } from "zod";
@@ -425,6 +426,12 @@ export class Agent {
   mark(what: string) { if (this.debug && !this.warming) console.log(`   +${Math.round(performance.now() - this.sentAt)}ms ${what}`); }
 
   private async step(s: StepArgs): Promise<Reply> {
+    // A model's app name is matched to an installed app like a spoken one; "open app" names nothing.
+    if (s.action === "open_app" && s.name && !s.profile) {
+      const r = resolveApp(s.name);
+      if ("generic" in r) return { id: 0, ok: false, ms: 0, error: "No app named: say which app" };
+      if ("name" in r && r.changed) s = { ...s, name: r.name };
+    }
     const target = String(s.ref ?? s.combo ?? s.name ?? s.url ?? s.app ?? "");
     return this.traced(s.action, target, () => this.runStep(s), asNative(s).args);
   }

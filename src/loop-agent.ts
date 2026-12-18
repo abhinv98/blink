@@ -12,6 +12,7 @@ import { canSpend, costOf, limits, recordUsage, reserve, worstCase, type CostSou
 import { isCloudModelName } from "./providers/registry.ts";
 import type { Task } from "./task.ts";
 import { extractIntent, ground, isQuestion } from "./intent.ts";
+import { rank } from "./names.ts";
 import { executePlan, handOff } from "./fastrun.ts";
 import { OllamaProvider } from "./providers/ollama.ts";
 
@@ -239,7 +240,9 @@ export class LoopAgent extends Agent {
         lastReasoning = res.reasoning;
         // A complete call a small local model wrote as text: recovered only in narrow, read-only or navigation forms.
         if (lite && !res.toolCalls.length && !res.invalidToolCalls.length) {
-          const rec = recoverTextCall(res.text, [...byName.keys()].filter((n) => RECOVERABLE.has(n)), (n) => { const x = byName.get(n); return !!x && validateArgs(x, {}).ok; });
+          const rec = recoverTextCall(res.text, [...byName.keys()].filter((n) => RECOVERABLE.has(n)), (n) => { const x = byName.get(n); return !!x && validateArgs(x, {}).ok; },
+            (n) => { const x = byName.get(n); const req = x ? Object.entries(x.inputSchema).filter(([, v]) => !(v as { isOptional?: () => boolean }).isOptional?.()) : []; return req.length === 1 ? req[0][0] : undefined; },
+            (n, v) => recoveredValueSaid(n, v, this.userCommand));
           if (rec) { res = { ...res, text: "", toolCalls: [{ id: `text_${task.currentAttempt}_${st.modelCalls}`, ...rec }] }; st.recoveredToolCalls = (st.recoveredToolCalls ?? 0) + 1; }
         }
         messages.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, reasoning: res.reasoning });
@@ -317,7 +320,15 @@ export const writtenCall = (name: string) => name.includes("_")
 
 // Text recovery is limited to tools that only read or navigate. A model that writes "type_text …" or a press as
 // prose gets a failure, not an action.
-export const RECOVERABLE = new Set(["apps", "read_page", "find_text", "switch_tab", "open_app", "open_url"]);
+export const RECOVERABLE = new Set(["apps", "read_page", "find_text", "switch_tab", "open_app", "open_url", "click_named"]);
+// A call recovered from text only runs on the user's own target: an app or site they named (misheard names allowed).
+// click_named, switch_tab and find_text only act on what is on screen and fail if nothing matches; native checks
+// still ask before a send, delete or payment.
+export function recoveredValueSaid(tool: string, value: string, said: string): boolean {
+  if (tool === "open_app") return rank(said, [value], (x) => x)[0].score >= 0.6;
+  if (tool === "open_url") { const host = value.replace(/^https?:\/\//i, "").split(/[/?#:]/)[0].replace(/^www\./, ""); return rank(said, [host.split(".")[0]], (x) => x)[0].score >= 0.8; }
+  return true;
+}
 const sleepUnless = (ms: number, signal: AbortSignal) => new Promise<void>((r) => { const t = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Unset: the provider's default. BLINK_TEMPERATURE=0.2 makes small local models pick tools more consistently.
@@ -329,10 +340,17 @@ const QUESTION_FIRST = /^(what|which|who|when|where|how|why|is|are|does|do|can i
 
 // Only a whole reply that is one JSON object naming an offered tool counts. Prose that mentions a tool doesn't.
 // A bare tool name ("apps", "<apps>") counts too, but only for a tool that needs no arguments.
-export function recoverTextCall(text: string, names: string[], noArgs: (name: string) => boolean = () => false): { name: string; arguments: Record<string, unknown> } | null {
+export function recoverTextCall(text: string, names: string[], noArgs: (name: string) => boolean = () => false,
+  oneArg: (name: string) => string | undefined = () => undefined, said: (name: string, value: string) => boolean = () => false): { name: string; arguments: Record<string, unknown> } | null {
   const body = text.replace(/<\/?(tool_call|tool_calls|tools?|function_call|tool_function)>/gi, "").replace(/```(json)?/gi, "").trim();
   const bare = body.replace(/^<|>$/g, "").trim();
   if (/^[a-z_]+$/.test(bare) && names.includes(bare) && noArgs(bare)) return { name: bare, arguments: {} };
+  // One line, a tool with one required argument, then its value: open_app Kiro, click_named "Sign in", open_url(x).
+  const line = bare.match(/^([A-Za-z_]+)\s*[(:]?\s*["“'`]?([^"”'`\n]{1,160}?)["”'`]?\s*\)?\s*\.?$/);
+  if (line && !bare.includes("\n")) {
+    const name = line[1].toLowerCase(), param = names.includes(name) ? oneArg(name) : undefined;
+    if (param && said(name, line[2].trim())) return { name, arguments: { [param]: line[2].trim() } };
+  }
   if (!body.startsWith("{") || !body.endsWith("}")) return null;
   let obj: unknown;
   try { obj = JSON.parse(body); } catch { return null; }
