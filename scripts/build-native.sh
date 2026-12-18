@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p bin
-cat native/ActionPolicy.swift native/blinkd.swift | swiftc -O -swift-version 5 - -o bin/blinkd \
+cat native/ActionPolicy.swift native/StopKey.swift native/blinkd.swift | swiftc -O -swift-version 5 - -o bin/blinkd \
   -framework Cocoa -framework ApplicationServices -framework Speech -framework AVFoundation \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/Info.plist
 codesign --force --sign - --identifier dev.blink.blinkd bin/blinkd 2>/dev/null || true

@@ -14,6 +14,11 @@ test("native policy and single-use approvals", { skip: process.platform !== "dar
   assert.match(execFileSync("swift", ["-"], { input, encoding: "utf8" }), /approval lifecycle checks/);
 });
 
+test("emergency stop shortcut parsing and stop ordering", { skip: process.platform !== "darwin" }, () => {
+  const input = ["native/StopKey.swift", "test/stop-key.swift"].map(p => readFileSync(p, "utf8")).join("\n");
+  assert.match(execFileSync("swift", ["-"], { input, encoding: "utf8" }), /stop key checks passed/);
+});
+
 const yes = { id: 1, ok: true, ms: 3 } as const;
 const ask = { id: 1, ok: false, ms: 2, safety: "confirm", question: "Send?", challenge: "once" } as const;
 const stop = { id: 1, ok: false, ms: 2, safety: "blocked", error: "Target changed" } as const;
@@ -139,4 +144,35 @@ test("the Sonnet route rejects a scripted send before dispatch", async () => {
   assert.deepEqual(calls, []);
   assert.equal(agent.stats.trace.steps[0].route, "sonnet");
   assert.equal(agent.stats.trace.steps[0].safety, "blocked");
+});
+
+test("after stop, the Claude engine dispatches nothing: not the next step, not a streamed one", async () => {
+  const { calls, agent, tool } = fakeAgent([yes, yes, yes]);
+  agent.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
+  await agent.interrupt();
+  agent["speculate"](JSON.stringify({ steps: [{ action: "open_app", name: "Mail" }], done: true }));
+  const out = await tool("do")({ steps: [{ action: "open_app", name: "Mail" }, { action: "key", combo: "cmd+n" }], done: true }) as { content: { text: string }[] };
+  assert.deepEqual(calls, []);
+  assert.match(out.content[0].text, /Stopped by the user/);
+  assert.equal(agent.stats.actionsDoneAt, undefined);
+});
+
+test("streamed steps run only when complete and valid, and stop at a script step", async () => {
+  const { calls, agent, tool } = fakeAgent([yes, yes]);
+  const steps = [{ action: "open_url", url: "https://example.com" }, { action: "applescript", source: 'tell application "Finder" to get name of front window' }];
+  agent.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
+  agent["speculate"](JSON.stringify({ steps }).slice(0, -12)); // the script step is complete, the call is not
+  await agent.spec!.chain;
+  assert.deepEqual(calls, ["open_url"], "the script waits for the finished call");
+  await tool("do")({ steps, done: true });
+  assert.deepEqual(calls, ["open_url", "applescript"], "open_url is not repeated");
+});
+
+test("the Claude engine has the same terminal and URL gates as every other provider", async () => {
+  for (const step of [{ action: "type", app: "Terminal", text: "ls" }, { action: "open_url", url: "shortcuts://run-shortcut?name=x" }]) {
+    const { calls, agent, tool } = fakeAgent([]);
+    await tool("do")({ steps: [step], done: true });
+    assert.deepEqual(calls, []);
+    assert.ok(agent.stats.blocked);
+  }
 });

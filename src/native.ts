@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import { checkedCall } from "./safety.ts";
 import path from "node:path";
 
-export type Reply = { id: number; ok: boolean; ms: number; error?: string; safety?: "approved" | "blocked"; waitMs?: number; [key: string]: unknown };
+export type Reply = { id: number; ok: boolean; ms: number; error?: string; safety?: "approved" | "blocked"; waitMs?: number; uncertain?: boolean; [key: string]: unknown };
+
+// Commands that change something. If one times out, it may still have happened, so nothing retries it automatically.
+export const SIDE_EFFECTS = new Set(["open_app", "open_url", "quit_app", "key", "type", "press", "press_text", "set_value", "mouse", "applescript", "tile", "show_desktop", "switch_tab"]);
 
 export type NativeReply = Reply | { id: number; ok: false; ms: number; safety: "confirm"; challenge: string; question: string };
 
@@ -48,7 +51,7 @@ export class Native extends EventEmitter {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        resolve({ id, ok: false, ms: timeoutMs, error: `${cmd} timed out` });
+        resolve({ id, ok: false, ms: timeoutMs, error: `${cmd} timed out`, ...(SIDE_EFFECTS.has(cmd) ? { uncertain: true } : {}) });
       }, timeoutMs);
       this.pending.set(id, (r) => { clearTimeout(timer); resolve(r); });
       this.proc.stdin!.write(JSON.stringify({ id, cmd, ...args }) + "\n");

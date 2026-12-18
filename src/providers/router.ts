@@ -63,10 +63,12 @@ function ordered(tier: Tier, c: RouterConfig, env: RouteEnv): (Target | undefine
 export function route(tier: Tier, c: RouterConfig, env: RouteEnv): Decision {
   const skipped: Decision["skipped"] = [];
   const candidates: Candidate[] = [];
-  let sawLocal = false;
+  // A request that starts on a local model is a local request: moving it to a paid one is an upgrade.
+  // One that starts on a paid model (Balanced reasoning, Performance, Custom) was paid from the start.
+  let sawLocal = false, sawPaid = false;
   for (const t of ordered(tier, c, env)) {
     if (!t || candidates.some((x) => same(x, t)) || skipped.some((x) => same(x.target, t))) continue;
-    if (env.exclude?.some((x) => same(x, t))) { if (t.local) sawLocal = true; continue; }
+    if (env.exclude?.some((x) => same(x, t))) { if (t.local) sawLocal = true; else sawPaid = true; continue; }
     const why = (reason: string) => { skipped.push({ target: t, reason }); if (t.local) sawLocal = true; };
     if (c.mode === "local" && !t.local) { why("Local Only mode"); continue; }
     if (!t.local && sawLocal && c.fallback === "never") { why("cloud fallback is off"); continue; }
@@ -74,8 +76,8 @@ export function route(tier: Tier, c: RouterConfig, env: RouteEnv): Decision {
     const a = env.available(t); if (!a.ok) { why(a.reason ?? "unavailable"); continue; }
     if (t.local) { const m = env.memory(t); if (!m.ok) { why(m.reason ?? "not enough memory"); continue; } }
     else { const b = env.budget(t); if (!b.ok) { why(b.reason ?? "over budget"); continue; } }
-    candidates.push({ ...t, tier, upgrade: !t.local && sawLocal });
-    if (t.local) sawLocal = true;
+    candidates.push({ ...t, tier, upgrade: !t.local && sawLocal && !sawPaid });
+    if (t.local) sawLocal = true; else sawPaid = true;
   }
   const decision: Decision = { tier, level: levelOf(tier), candidates, skipped };
   if (!candidates.length) decision.refused = refusal(tier, c, skipped);

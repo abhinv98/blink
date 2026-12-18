@@ -7,7 +7,7 @@ import { tool as sdkTool } from "@anthropic-ai/claude-agent-sdk";
 export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 export type ToolResult = { content: ToolContent[]; isError?: boolean };
 // Groups decide which tools a model is offered: small local models get the core set, vision needs a vision model.
-export type ToolGroup = "core" | "vision" | "creative" | "memory" | "parallel" | "ask";
+export type ToolGroup = "core" | "lite" | "vision" | "creative" | "memory" | "parallel" | "ask";
 export type BlinkTool = {
   name: string;
   description: string;

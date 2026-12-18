@@ -6,7 +6,7 @@ import { readFileSync, existsSync, writeFileSync, watchFile } from "node:fs";
 import type { Step } from "./trace.ts";
 import { normalize } from "./fastpath.ts";
 
-const LOG = "logs/audit.jsonl";
+const LOG = process.env.BLINK_LOG ?? "logs/audit.jsonl";
 const args = process.argv.slice(2);
 const WATCH = args.includes("--watch");
 const ONLY_LAST = args.includes("--session") && args[args.indexOf("--session") + 1] === "last";
@@ -14,6 +14,7 @@ const ONLY_LAST = args.includes("--session") && args[args.indexOf("--session") +
 type Row = {
   session: string; ts: string; input: string; text: string; path: string; ok: boolean; result?: string; error?: string;
   frontApp?: string; namedApp?: string; costUsd?: number; speech?: { spokeMs: number; endpointMs: number };
+  provider?: string; model?: string; local?: boolean; costSource?: string; tokens?: { input: number; output: number }; invalidToolCalls?: number; retries?: number;
   t: { routeMs: number; snapshotWaitMs?: number; snapshot?: string; ttftMs?: number; firstActionMs?: number; actionsDoneMs: number; replyMs?: number; afterStoppedMs: number };
   modelCalls?: number; steps: Step[]; looks?: { tool: string; app: string; at: number; ms: number }[]; calls?: { at: number; ttft?: number; end?: number }[];
 };
@@ -29,22 +30,25 @@ const q = (xs: number[], p: number) => { const v = xs.filter((x) => Number.isFin
 const ms = (x?: number) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1000 ? `${(x / 1000).toFixed(2)}s` : `${Math.round(x)}ms`);
 const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s.padEnd(n));
 const lpad = (s: string, n: number) => s.padStart(n);
+// "claude" is what v0.2.0 wrote for every model request; "model" covers every provider since v0.3.0.
+const viaModel = (r: Row) => r.path === "claude" || r.path === "model";
+const providerOf = (r: Row) => r.provider ?? (r.path === "claude" ? "anthropic" : "");
 
 function improvements(rows: Row[]): string[] {
   const out: string[] = [];
-  const claude = rows.filter((r) => r.path === "claude");
+  const claude = rows.filter(viaModel);
 
   const simple = claude.filter((r) => r.ok && r.steps.length === 1 && ["open_url", "open_app", "key"].includes(r.steps[0].action) && !(r.looks?.length));
-  if (simple.length) out.push(`Fast-path candidates (${simple.length}): Claude did a single ${[...new Set(simple.map((r) => r.steps[0].action))].join("/")} step. Adding a rule saves ~${ms(q(simple.map((r) => r.t.actionsDoneMs), 0.5))} each:\n` +
+  if (simple.length) out.push(`Fast-path candidates (${simple.length}): a model did a single ${[...new Set(simple.map((r) => r.steps[0].action))].join("/")} step. Adding a rule saves ~${ms(q(simple.map((r) => r.t.actionsDoneMs), 0.5))} each:\n` +
     simple.slice(-5).map((r) => `    "${r.text}" → ${r.steps[0].action} ${r.steps[0].target}`).join("\n"));
 
   const extra = claude.filter((r) => (r.calls?.length ?? r.modelCalls ?? 0) >= 3);
-  if (extra.length) out.push(`Extra round trips (${extra.length}): 3+ model calls, ~0.6 s each. Usually Claude had to look first; give it what it needs up front:\n` +
+  if (extra.length) out.push(`Extra round trips (${extra.length}): 3+ model calls, ~0.6 s each. Usually the model had to look first; give it what it needs up front:\n` +
     extra.slice(-5).map((r) => `    "${r.text}" → ${r.calls?.length ?? r.modelCalls} calls${r.looks?.length ? `, looked at ${r.looks.map((l) => `${l.tool} ${l.app}`).join(", ")}` : ""}`).join("\n"));
 
   const missed = claude.filter((r) => r.looks?.some((l) => l.tool === "snapshot") && !/ms$/.test(r.t.snapshot ?? ""));
   const wrongApp = claude.filter((r) => r.looks?.some((l) => l.tool === "snapshot") && /ms$/.test(r.t.snapshot ?? "") && r.looks.some((l) => !(r.t.snapshot ?? "").startsWith(l.app)));
-  if (missed.length || wrongApp.length) out.push(`Snapshot misses (${missed.length + wrongApp.length}): Claude had to take its own snapshot because the pre-fetch was missing or of another app:\n` +
+  if (missed.length || wrongApp.length) out.push(`Snapshot misses (${missed.length + wrongApp.length}): The model had to take its own snapshot because the pre-fetch was missing or of another app:\n` +
     [...missed, ...wrongApp].slice(-5).map((r) => `    "${r.text}" → pre-fetch: ${r.t.snapshot}; Claude looked at ${r.looks!.map((l) => l.app).join(", ")}`).join("\n"));
 
   const reads = claude.filter((r) => r.looks?.some((l) => l.tool === "read_page"));
@@ -69,18 +73,18 @@ function improvements(rows: Row[]): string[] {
   const counts = new Map<string, Row[]>();
   for (const r of claude.filter((r) => r.ok)) { const k = normalize(r.text); counts.set(k, [...(counts.get(k) ?? []), r]); }
   const repeats = [...counts].filter(([, v]) => v.length >= 2);
-  if (repeats.length) out.push(`Skill candidates (${repeats.length}): repeated Claude commands that could replay saved steps with no model call:\n` +
+  if (repeats.length) out.push(`Skill candidates (${repeats.length}): repeated model commands that could replay saved steps with no model call:\n` +
     repeats.slice(0, 5).map(([k, v]) => `    "${k}" ×${v.length}, median ${ms(q(v.map((r) => r.t.actionsDoneMs), 0.5))}`).join("\n"));
 
   const fell = rows.filter((r) => (r as Row & { fastTried?: { label: string; error?: string } }).fastTried);
-  if (fell.length) out.push(`Fast-path fallbacks (${fell.length}): the fast path couldn't do it and Claude took over. Teach the fast path these:\n` +
+  if (fell.length) out.push(`Fast-path fallbacks (${fell.length}): the fast path couldn't do it and a model took over. Teach the fast path these:\n` +
     fell.slice(-5).map((r) => { const f = (r as Row & { fastTried: { label: string; error?: string } }).fastTried; return `    "${r.text}" → tried ${f.label}: ${f.error}`; }).join("\n"));
   const merged = rows.filter((r) => (r as Row & { merged?: string }).merged);
   const ignored = rows.filter((r) => r.path === "ignored");
   if (merged.length || ignored.length) out.push(`Speech clean-up: ${merged.length} split sentences joined back together, ${ignored.length} greetings or noise ignored. Many joins mean the silence endpoint is too short for how you speak.`);
 
   const slowTtft = claude.filter((r) => (r.t.ttftMs ?? 0) > 1000);
-  if (slowTtft.length) out.push(`Slow first token (${slowTtft.length}): over 1 s before Claude started. Check the network, or a cold session after a restart.`);
+  if (slowTtft.length) out.push(`Slow first token (${slowTtft.length}): over 1 s before the model started. Check the network, or a cold session after a restart.`);
 
   const failed = rows.filter((r) => !r.ok && !r.steps.some(s => s.safety === "blocked"));
   if (failed.length) out.push(`Failed requests (${failed.length}):\n` + failed.slice(-5).map((r) => `    "${r.text}" → ${r.error ?? r.result}`).join("\n"));
@@ -98,10 +102,10 @@ function render(rows: Row[]): string {
   rows.slice(-20).forEach((r, i) => {
     const n = rows.length - Math.min(20, rows.length) + i + 1;
     const snapMs = r.t.snapshot?.match(/(\d+)ms$/)?.[1];
-    const model = (r as Row & { model?: string }).model?.replace("claude-", "").replace(/-\d.*$/, "") ?? "";
-    L.push(`${pad(String(n), 4)}${pad(r.ts.slice(11, 19), 9)}${pad(r.input, 6)}${pad(r.path, 7)}${pad(r.path === "claude" ? model : "", 7)}${pad(r.text, 42)}${lpad(ms(r.t.afterStoppedMs), 8)}${lpad(ms(r.speech?.endpointMs), 7)}` +
-      `${lpad(snapMs ? `${snapMs}ms` : r.path === "claude" ? "miss" : "–", 7)}${lpad(ms(r.t.ttftMs), 7)}${lpad(String(r.calls?.length ?? r.modelCalls ?? "–"), 6)}${lpad(String(r.steps.length), 6)}` +
-      `${lpad(ms(r.t.firstActionMs), 8)}${lpad(r.costUsd !== undefined ? `$${r.costUsd.toFixed(4)}` : "–", 8)}  ${r.ok && r.steps.every((s) => s.ok) ? "✓" : "✕"}`);
+    const model = r.model ? (r.provider && r.provider !== "anthropic" ? r.model : r.model.replace("claude-", "").replace(/-\d.*$/, "")) : "";
+    L.push(`${pad(String(n), 4)}${pad(r.ts.slice(11, 19), 9)}${pad(r.input, 6)}${pad(r.path, 7)}${pad(viaModel(r) ? model : "", 7)}${pad(r.text, 42)}${lpad(ms(r.t.afterStoppedMs), 8)}${lpad(ms(r.speech?.endpointMs), 7)}` +
+      `${lpad(snapMs ? `${snapMs}ms` : viaModel(r) ? "miss" : "–", 7)}${lpad(ms(r.t.ttftMs), 7)}${lpad(String(r.calls?.length ?? r.modelCalls ?? "–"), 6)}${lpad(String(r.steps.length), 6)}` +
+      `${lpad(ms(r.t.firstActionMs), 8)}${lpad(r.costSource === "local" ? "local" : r.costUsd !== undefined ? `$${r.costUsd.toFixed(4)}` : viaModel(r) ? "?" : "–", 8)}  ${r.ok && r.steps.every((s) => s.ok) ? "✓" : "✕"}`);
   });
 
   const routes = new Map<string, { steps: number; first: number; blocked: number }>();
@@ -120,21 +124,42 @@ function render(rows: Row[]): string {
   for (const [route, count] of routes) L.push(`  ${route} · ${count.steps} steps · ${count.first} first execution failures · ${count.blocked} safety stops`);
 
   L.push("", "By path");
-  for (const path of ["fast", "claude", "none", "ignored"]) {
-    const g = rows.filter((r) => r.path === path);
+  for (const path of ["fast", "model", "none", "ignored", "stop"]) {
+    const g = rows.filter((r) => (path === "model" ? viaModel(r) : r.path === path));
     if (!g.length) continue;
     const ok = g.filter((r) => r.ok && r.steps.every((s) => s.ok)).length;
     const cost = g.reduce((s, r) => s + (r.costUsd ?? 0), 0);
     L.push(`  ${pad(path, 7)} ${lpad(String(g.length), 3)} requests · ${Math.round((ok / g.length) * 100)}% ok · median ${ms(q(g.map((r) => r.t.afterStoppedMs), 0.5))} · p90 ${ms(q(g.map((r) => r.t.afterStoppedMs), 0.9))}` +
-      `${path === "claude" ? ` · median ${q(g.map((r) => r.calls?.length ?? r.modelCalls ?? 0), 0.5)} model calls · $${cost.toFixed(4)} total` : ""}`);
+      `${path === "model" ? ` · median ${q(g.map((r) => r.calls?.length ?? r.modelCalls ?? 0), 0.5)} model calls · $${cost.toFixed(4)} total` : ""}`);
   }
 
-  const claude = rows.filter((r) => r.path === "claude" && r.calls?.length);
+  const work = rows.filter((r) => r.path !== "ignored" && r.path !== "stop");
+  if (work.length) {
+    const noModel = work.filter((r) => r.path === "fast" && r.ok).length;
+    L.push("", `Without a model: ${noModel} of ${work.length} requests (${Math.round((noModel / work.length) * 100)}%) were done with no model call`);
+  }
+  const byProvider = new Map<string, Row[]>();
+  for (const r of rows.filter(viaModel)) { const k = providerOf(r) || "unknown"; byProvider.set(k, [...(byProvider.get(k) ?? []), r]); }
+  if (byProvider.size) {
+    L.push("", "By provider (local inference has no API cost; unknown prices stay unknown)");
+    for (const [p, g] of byProvider) {
+      const ok = g.filter((r) => r.ok).length;
+      const known = g.filter((r) => r.costUsd !== undefined);
+      const unknown = g.length - known.length;
+      const tokens = g.reduce((n, r) => n + (r.tokens?.input ?? 0) + (r.tokens?.output ?? 0), 0);
+      const local = g.some((r) => r.local || r.costSource === "local");
+      L.push(`  ${pad(p, 11)} ${lpad(String(g.length), 3)} requests · ${Math.round((ok / g.length) * 100)}% ok · ${local ? "local" : "cloud"} · median ${ms(q(g.map((r) => r.t.afterStoppedMs), 0.5))}` +
+        ` · ${tokens ? `${tokens} tokens · ` : ""}${local ? "$0 API cost" : `$${known.reduce((n, r) => n + (r.costUsd ?? 0), 0).toFixed(4)}${unknown ? ` + ${unknown} unknown` : ""}`}` +
+        `${g.some((r) => r.invalidToolCalls) ? ` · ${g.reduce((n, r) => n + (r.invalidToolCalls ?? 0), 0)} invalid tool calls` : ""}`);
+    }
+  }
+
+  const claude = rows.filter((r) => viaModel(r) && r.calls?.length);
   if (claude.length) {
     const firstCall = (r: Row) => r.calls![0];
     const stages: [string, number][] = [
       ["pre-fetch snapshot wait", q(claude.map((r) => r.t.snapshotWaitMs ?? 0), 0.5)],
-      ["Claude first token", q(claude.map((r) => firstCall(r).ttft ?? NaN), 0.5)],
+      ["model first token", q(claude.map((r) => firstCall(r).ttft ?? NaN), 0.5)],
       ["writing the first steps", q(claude.map((r) => Math.max(0, (r.t.firstActionMs ?? NaN) - firstCall(r).at - (firstCall(r).ttft ?? 0))), 0.5)],
       ["doing the actions", q(claude.map((r) => r.t.actionsDoneMs - (r.t.firstActionMs ?? r.t.actionsDoneMs)), 0.5)],
       ["extra round trips", q(claude.map((r) => r.calls!.slice(1, -1).reduce((s, c) => s + ((c.end ?? c.at) - c.at), 0)), 0.5)],
@@ -142,7 +167,7 @@ function render(rows: Row[]): string {
     const voice = rows.filter((r) => r.speech);
     if (voice.length) stages.unshift(["silence endpoint", q(voice.map((r) => r.speech!.endpointMs), 0.5)]);
     const total = stages.reduce((s, [, v]) => s + (Number.isFinite(v) ? v : 0), 0);
-    L.push("", "Where Claude requests spend their time (medians)");
+    L.push("", "Where model requests spend their time (medians)");
     for (const [name, v] of stages) {
       const share = Number.isFinite(v) && v > 0 && total > 0 ? v / total : 0; // streamed steps can start a hair early
       L.push(`  ${pad(name, 26)}${lpad(ms(v), 8)}  ${"█".repeat(Math.round(share * 40))}`);

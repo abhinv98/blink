@@ -386,6 +386,19 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 // Push-to-talk key: a modifier held down (default Right Option, keycode 61). Device masks tell left and right apart.
 let pttKeyCode = UInt16(ProcessInfo.processInfo.environment["BLINK_PTT_KEYCODE"] ?? "61") ?? 61
 let pttMasks: [UInt16: UInt] = [63: 0x800000, 61: 0x40, 58: 0x20, 54: 0x10, 55: 0x08, 62: 0x2000, 59: 0x01, 60: 0x04, 56: 0x02]
+let stopKey = StopKey.parse(ProcessInfo.processInfo.environment["BLINK_STOP_KEY"] ?? "ctrl+opt+escape")
+let stopClock = StopClock()
+let actingCommands: Set<String> = ["mouse", "type", "key", "press_text", "press", "set_value", "quit_app", "open_app", "open_url", "applescript", "tile", "show_desktop", "switch_tab"]
+func stopped(_ msg: [String: Any]) -> Bool {
+    guard let cmd = msg["cmd"] as? String, actingCommands.contains(cmd), let t = msg["_received"] as? Double else { return false }
+    return stopClock.stopped(since: t)
+}
+func handleStopKey(_ e: NSEvent) {
+    guard let k = stopKey, !e.isARepeat, k.matches(keyCode: e.keyCode, flags: e.modifierFlags) else { return }
+    stopClock.stop(at: nowMs())
+    emit(["event": "emergency_stop", "combo": k.combo])
+}
+
 func handleFlags(_ e: NSEvent) {
     guard e.keyCode == pttKeyCode, let l = listener, l.mode == "ptt" else { return }
     let down: Bool
@@ -745,6 +758,7 @@ func checkAction(_ msg: [String: Any], app: NSRunningApplication, element el: AX
     var args = msg
     args.removeValue(forKey: "id")
     args.removeValue(forKey: "approval")
+    args.removeValue(forKey: "_received") // a stamp, not part of the action: the approved retry carries a newer one
     guard let encoded = try? JSONSerialization.data(withJSONObject: args, options: .sortedKeys) else { return blocked("Invalid action") }
     let focus = axElement(owner, kAXFocusedUIElementAttribute)
     var draftHash: Int?
@@ -1013,6 +1027,8 @@ func handle(_ msg: [String: Any]) {
     if ["mouse", "type", "key", "press_text", "press", "set_value", "quit_app"].contains(cmd) && screenLocked() {
         emit(["id": id, "ok": false, "safety": "blocked", "ms": 0, "error": "the screen is locked; unlock it first"]); return
     }
+    // Anything that acts and arrived before a stop is dropped, even if it was queued behind other work.
+    if stopped(msg) { emit(["id": id, "ok": false, "safety": "blocked", "ms": 0, "error": "Stopped"]); return }
     let t0 = nowMs()
     func reply(error: String, extra: [String: Any]) { var e = extra; e["error"] = error; e["ok"] = false; e["id"] = id; e["ms"] = Int(nowMs() - t0); emit(e) }
     func reply(_ extra: [String: Any] = [:], error: String? = nil) {
@@ -1022,6 +1038,9 @@ func handle(_ msg: [String: Any]) {
         emit(r)
     }
     switch cmd {
+    case "halt": // a stop from Blink itself (voice, typed, or the shortcut seen by Node)
+        stopClock.stop(at: nowMs())
+        reply()
     case "cancel_approval":
         _ = approvals.consume(msg["token"] as? String ?? "", for: nil)
         reply()
@@ -1315,6 +1334,7 @@ func handle(_ msg: [String: Any]) {
         }
         if let f = pts.first?.0 { DispatchQueue.main.async { overlay.ghost(agent, x: f.x, y: f.y, color: colorFor(agent), label: msg["label"] as? String ?? action) } }
         workQueue.async {
+            if stopped(msg) { reply(blocked("Stopped")); return }
             guard let target = runningApp(msg["app"]) else { reply(blocked("Target app not running")); return }
             reply(mouseGesture(action, points: pts, typeAfter: msg["type"] as? String, app: target, msg: msg))
         }
@@ -1353,7 +1373,8 @@ overlay = Overlay()
 Thread.detachNewThread {
     while let line = readLine(strippingNewline: true) {
         guard let data = line.data(using: .utf8),
-              let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+              var msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+        msg["_received"] = nowMs()
         let cmd = msg["cmd"] as? String ?? ""
         // UI and speech work on the main thread; everything else runs concurrently so agents don't queue behind each other.
         if ["hud", "ghost", "listen", "applescript"].contains(cmd) { DispatchQueue.main.async { handle(msg) } }
@@ -1363,5 +1384,9 @@ Thread.detachNewThread {
 }
 NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { handleFlags($0) }
 NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { handleFlags($0); return $0 }
-emit(["event": "ready", "actionPolicy": 1, "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+// The emergency stop shortcut works whichever app is in front (it needs the Accessibility permission Blink already has).
+NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { handleStopKey($0) }
+NSEvent.addLocalMonitorForEvents(matching: .keyDown) { handleStopKey($0); return $0 }
+emit(["event": "ready", "actionPolicy": 1, "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier),
+      "emergencyStop": stopKey?.combo ?? "off"])
 app.run()

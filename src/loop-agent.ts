@@ -1,0 +1,237 @@
+// The engine for every provider other than the Claude Agent SDK: Ollama, OpenAI-compatible APIs, Claude's
+// Messages API. It runs the same tools as the Claude engine through the same gates, one model call at a time:
+//   call the model → validate each tool call → run them in order → send results back → until it answers.
+// Bounded by model calls, time and cost; a transport error retries the model call once, never a tool call.
+import { Agent, newStats, systemPrompt, lowOnRoom, resources, type Context, type TurnStats } from "./agent.ts";
+import type { Native } from "./native.ts";
+import type { Focus } from "./focus.ts";
+import { toolSpec, validateArgs, type BlinkTool, type ToolResult } from "./tools.ts";
+import { ProviderError, redact, type Capabilities, type ChatMessage, type ContentPart, type Provider } from "./providers/types.ts";
+import { available, recordFailure, recordSuccess } from "./providers/health.ts";
+import { canSpend, costOf, limits, recordUsage, worstCase, type CostSource } from "./providers/usage.ts";
+import { OllamaProvider } from "./providers/ollama.ts";
+
+export type Models = { fast: string; smart?: string; vision?: string };
+const MAX_INVALID = 3;
+const MAX_OUTPUT = 1024;
+
+export class LoopAgent extends Agent {
+  llm: Provider;
+  models: Models;
+  cloudScreenshots: boolean;
+  private ctl: AbortController | null = null;
+  private history: { user: string; assistant: string; reasoning?: string }[] = [];
+  private caps = new Map<string, Capabilities & { sizeBytes?: number }>();
+
+  constructor(native: Native, focus: Focus, opts: { name?: string; app?: string; provider: Provider; models: Models; cloudScreenshots?: boolean }) {
+    super(native, focus, { name: opts.name, app: opts.app });
+    this.llm = opts.provider;
+    this.models = opts.models;
+    this.model = opts.models.fast;
+    this.provider = opts.provider.id;
+    this.engine = "loop";
+    this.cloudScreenshots = opts.cloudScreenshots ?? false;
+    this.warming = false;
+  }
+
+  protected makeHelper(name: string, app: string): Agent {
+    return new LoopAgent(this.native, this.focus, { name, app, provider: this.llm, models: this.models, cloudScreenshots: this.cloudScreenshots });
+  }
+
+  // Local models share this Mac's memory with the apps they control: one helper at a time when memory is tight.
+  protected parallelLimit(): number {
+    if (!this.llm.local) return super.parallelLimit();
+    const r = resources();
+    return r.memFreePct < 20 ? 1 : r.memFreePct < 40 ? 2 : 3;
+  }
+
+  start() {} // nothing to keep running between commands
+
+  // Loads the local model ahead of the first command when there is room for it.
+  async warm(): Promise<number> {
+    const t = performance.now();
+    if (this.llm instanceof OllamaProvider && !lowOnRoom() && process.env.BLINK_OLLAMA_PRELOAD !== "0") await this.llm.preload(this.models.fast).catch(() => {});
+    return performance.now() - t;
+  }
+
+  close() { void this.interrupt(); this.closed = true; }
+
+  async interrupt() {
+    this.cancelled = true;
+    if (this.busy) this.stats.cancelled = true;
+    this.ctl?.abort();
+    await Promise.all([...this.helpers.values()].map((h) => h.agent.interrupt()));
+  }
+
+  private async capabilities(model: string): Promise<Capabilities & { sizeBytes?: number }> {
+    const hit = this.caps.get(model);
+    if (hit) return hit;
+    let c: Capabilities & { sizeBytes?: number } = { tools: "unknown", vision: "unknown" };
+    try { const m = (await this.llm.listModels()).find((x) => x.id === model); if (m) c = { ...m.capabilities, sizeBytes: m.sizeBytes }; } catch {}
+    this.caps.set(model, c);
+    return c;
+  }
+
+  // Small local models get one flat tool per action (measured: qwen3:0.6b fails with the nested do batch).
+  // BLINK_TOOLSET=lite|full overrides the choice.
+  lite(caps: { sizeBytes?: number }): boolean {
+    const set = process.env.BLINK_TOOLSET;
+    if (set === "lite" || set === "full") return set === "lite";
+    return this.llm.local && (caps.sizeBytes ?? 0) < 4e9;
+  }
+
+  // Small models do better with fewer tools: the core set always, the rest when the task and the model call for it.
+  private offered(caps: Capabilities & { sizeBytes?: number }, smart: boolean, vision: boolean): BlinkTool[] {
+    const seeOk = caps.vision === true && (this.llm.local || this.cloudScreenshots);
+    if (this.lite(caps)) {
+      const keep = new Set(["switch_tab", "find_text", "read_page", "apps", "confirm"]);
+      return this.tools().filter((t) => t.group === "lite" || keep.has(t.name) || (t.group === "vision" && seeOk && vision));
+    }
+    return this.tools().filter((t) => t.group === "core" || t.group === "ask" || t.group === "memory"
+      || (t.group === "vision" && seeOk && vision)
+      || (t.group === "creative" && (smart || vision))
+      || (t.group === "parallel" && smart && !this.app));
+  }
+
+  async send(command: string, ctx: Context = {}, smart = false, warmUp = false, model?: string): Promise<TurnStats> {
+    if (warmUp) return newStats();
+    if (this.busy) { // barge-in: the running turn stops first, so its result can't be taken for this one
+      await this.interrupt();
+      await Promise.race([this.current, new Promise((r) => setTimeout(r, 3000))]);
+    }
+    this.begin(command);
+    const turn = this.loop(command, ctx, smart, model);
+    this.current = turn;
+    return turn;
+  }
+
+  private async loop(command: string, ctx: Context, smart: boolean, model?: string): Promise<TurnStats> {
+    const st = this.stats, lim = limits(), local = this.llm.local;
+    const vision = !!model && model === this.models.vision;
+    this.model = model ?? (smart ? this.models.smart ?? this.models.fast : this.models.fast);
+    Object.assign(st, { provider: this.llm.id, model: this.model, local, invalidToolCalls: 0, retries: 0, tokens: { input: 0, output: 0 } });
+    const caps = await this.capabilities(this.model);
+    const tools = this.offered(caps, smart, vision);
+    const lite = this.lite(caps);
+    this.currentApp = ctx.currentApp;
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    const specs = tools.map(toolSpec);
+    const messages: ChatMessage[] = [{ role: "system", content: systemPrompt("", local, lite) }];
+    for (const h of this.history) messages.push({ role: "user", content: h.user }, { role: "assistant", content: h.assistant, reasoning: h.reasoning });
+    messages.push({ role: "user", content: this.prompt(command, ctx) });
+    const ctl = new AbortController();
+    this.ctl = ctl;
+    const deadline = setTimeout(() => { st.limit = `took longer than ${lim.maxSeconds} s`; ctl.abort(); }, lim.maxSeconds * 1000);
+    let usd = 0, costSource: CostSource = local ? "local" : "unknown", priced = true, final = "", lastReasoning: string | undefined;
+    let invalid = 0, retried = false;
+    try {
+      for (let calls = 0; ; calls++) {
+        if (this.cancelled) { st.cancelled = true; break; }
+        if (st.limit) break;
+        if (calls >= lim.maxCalls) { st.limit = `more than ${lim.maxCalls} model calls`; break; }
+        const health = available(this.llm.id);
+        if (!health.ok) { st.providerError = { kind: "unavailable", message: `${this.llm.label} is ${health.reason}` }; break; }
+        const spend = canSpend({ provider: this.llm.id, model: this.model, local, taskSoFar: usd, estimate: worstCase(this.llm.id, this.model, approxTokens(messages), MAX_OUTPUT, local) });
+        if (!spend.ok) { st.limit = spend.reason; break; }
+        const at = performance.now();
+        let res;
+        try {
+          res = await this.llm.chat({ model: this.model, messages, tools: specs, signal: ctl.signal, maxTokens: MAX_OUTPUT, reasoning: smart && !local ? "medium" : undefined,
+            timeoutMs: Math.max(5000, lim.maxSeconds * 1000 - (performance.now() - this.sentAt)),
+            onFirstToken: (ms) => { if (st.ttftMs === undefined) st.ttftMs = ms; } });
+          recordSuccess(this.llm.id);
+        } catch (err) {
+          recordFailure(this.llm.id, err);
+          if (this.cancelled || (err instanceof ProviderError && err.kind === "cancelled")) { st.cancelled = !st.limit; break; }
+          const e = err instanceof ProviderError ? err : new ProviderError("protocol", String(err));
+          // One retry, for transport errors only. The tool results already sent stay in the conversation, so no action repeats.
+          if (e.retryable && !retried && available(this.llm.id).ok) { retried = true; st.retries = (st.retries ?? 0) + 1; await sleep(600); calls--; continue; }
+          st.providerError = { kind: e.kind, message: redact(e.message) };
+          break;
+        }
+        st.modelCalls++;
+        st.trace.calls.push({ at: Math.round(at - this.sentAt), ttft: res.ttftMs, end: Math.round(performance.now() - this.sentAt) });
+        st.tokens!.input += res.usage.inputTokens ?? 0;
+        st.tokens!.output += res.usage.outputTokens ?? 0;
+        const c = costOf(this.llm.id, this.model, res.usage, local);
+        if (c.usd === null) priced = false; else usd += c.usd;
+        costSource = c.source === "unknown" ? (costSource === "unknown" ? "unknown" : costSource) : c.source;
+        lastReasoning = res.reasoning;
+        // A complete call the model wrote as text instead of in the tool-call format: recovered, then validated like any other.
+        if (!res.toolCalls.length && !res.invalidToolCalls.length) {
+          const rec = recoverTextCall(res.text, [...byName.keys()]);
+          if (rec) { res = { ...res, text: "", toolCalls: [{ id: `text_${st.modelCalls}`, ...rec }] }; st.recoveredToolCalls = (st.recoveredToolCalls ?? 0) + 1; }
+        }
+        messages.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, reasoning: res.reasoning });
+        if (res.text) this.onText(res.text);
+        if (res.invalidToolCalls.length) {
+          invalid += res.invalidToolCalls.length;
+          st.invalidToolCalls! += res.invalidToolCalls.length;
+          if (!res.toolCalls.length) messages.push({ role: "user", content: `Your tool call ${res.invalidToolCalls.map((x) => `${x.name || "(no name)"}: ${x.error}`).join("; ")} was not run. Call the tool again with complete, valid JSON arguments.` });
+        }
+        if (!res.toolCalls.length && !res.invalidToolCalls.length) { final = res.text; break; }
+        const images: ContentPart[] = [];
+        for (const call of res.toolCalls) {
+          const t = byName.get(call.name);
+          if (this.cancelled || st.blocked) { messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not run: the task was stopped." }); continue; }
+          if (!t) { invalid++; st.invalidToolCalls!++; messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `There is no tool called ${call.name}. Use one of: ${[...byName.keys()].join(", ")}.` }); continue; }
+          const v = validateArgs(t, call.arguments);
+          if (!v.ok) { invalid++; st.invalidToolCalls!++; messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `Not run, invalid arguments: ${v.error}` }); continue; }
+          const out = await t.handler(v.value as never).catch((err): ToolResult => ({ content: [{ type: "text", text: `Tool failed: ${redact(String(err)).slice(0, 300)}` }], isError: true }));
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: toolText(out) });
+          for (const part of out.content) if (part.type === "image") images.push(part);
+        }
+        if (images.length) messages.push({ role: "user", content: [{ type: "text", text: "The look you asked for:" }, ...images.slice(-1)] });
+        if (st.blocked || this.cancelled) break; // a blocked or stopped action ends the task: no model gets another try at it
+        if (invalid > MAX_INVALID) { st.providerError = { kind: "invalid_tool_calls", message: `${this.model} kept producing invalid tool calls (${invalid})` }; break; }
+      }
+    } finally {
+      clearTimeout(deadline);
+      this.ctl = null;
+    }
+    st.costUsd = local ? 0 : priced ? Math.round(usd * 1e7) / 1e7 : undefined;
+    st.costSource = local ? "local" : priced ? costSource : "unknown";
+    // No action taken means nothing changed: an empty reply, or a claim that an action command is done, is not a success.
+    const clean = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0 && st.steps === 0;
+    if (clean && !final.trim()) st.providerError = { kind: "empty_answer", message: `${this.model} gave no answer and took no action` };
+    else if (clean && ACTION.test(command.trim()) && !QUESTION_FIRST.test(command.trim())) st.providerError = { kind: "no_action", message: `${this.model} answered without doing anything ("${final.slice(0, 60)}")` };
+    st.ok = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0;
+    st.result = st.blocked ?? (st.cancelled ? "Stopped" : st.limit ? `Stopped: ${st.limit}` : st.providerError ? st.providerError.message : final || "Done");
+    if (st.ok && !st.actionsDoneAt && st.steps) st.actionsDoneAt = performance.now();
+    recordUsage({ ts: new Date().toISOString(), provider: this.llm.id, model: this.model, local, tier: smart ? "smart" : "fast", calls: st.modelCalls,
+      inputTokens: st.tokens!.input, outputTokens: st.tokens!.output, usd: st.costUsd ?? null, costSource: st.costSource!, ms: Math.round(performance.now() - this.sentAt), ok: st.ok });
+    if (st.ok) {
+      this.history.push({ user: command, assistant: final || "Done", reasoning: lastReasoning });
+      while (this.history.length > 4 || this.history.reduce((n, h) => n + h.user.length + h.assistant.length, 0) > 3000) this.history.shift();
+    }
+    // A local model left loaded on a Mac that's short of memory slows everything else down.
+    if (this.llm instanceof OllamaProvider && lowOnRoom()) void this.llm.unload(this.model).catch(() => {});
+    this.busy = false;
+    return st;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Commands that ask for something to change on screen. Answering one without a single action is a false success.
+export const ACTION = /^(please |can you |could you |blink,? )?(open|launch|start|go|switch|make|close|quit|type|search|click|press|tap|scroll|zoom|play|pause|send|write|draft|reply|create|new|move|put|arrange|tile|bring|minimi[sz]e|maximi[sz]e|turn|set|mute|unmute|navigate|visit|highlight)\b/i;
+const QUESTION_FIRST = /^(what|which|who|when|where|how|why|is|are|does|do|can i|tell me)\b|\?$/i;
+
+// Only a whole reply that is one JSON object naming an offered tool counts. Prose that mentions a tool doesn't.
+export function recoverTextCall(text: string, names: string[]): { name: string; arguments: Record<string, unknown> } | null {
+  const body = text.replace(/<\/?(tool_call|tool_calls|tools?|function_call)>/gi, "").replace(/```(json)?/gi, "").trim();
+  if (!body.startsWith("{") || !body.endsWith("}")) return null;
+  let obj: unknown;
+  try { obj = JSON.parse(body); } catch { return null; }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+  const o = obj as { name?: unknown; arguments?: unknown; parameters?: unknown };
+  const args = o.arguments ?? o.parameters ?? {};
+  if (typeof o.name !== "string" || !names.includes(o.name) || !args || typeof args !== "object" || Array.isArray(args)) return null;
+  return { name: o.name, arguments: args as Record<string, unknown> };
+}
+const approxTokens = (m: ChatMessage[]) => Math.ceil(m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 1500), 0) / 3.5);
+// Tool output for the model: text as-is, images described (they follow in a user message for models that can see).
+function toolText(r: ToolResult): string {
+  const parts = r.content.map((p) => (p.type === "text" ? p.text : "[screenshot attached below]"));
+  return (parts.join("\n") || "ok").slice(0, 8000);
+}

@@ -1,7 +1,7 @@
 // Blink: speak, and the Mac does it.
 //   node src/main.ts            voice + typed commands
 //   node src/main.ts --text     typed commands only (no microphone)
-//   node src/main.ts --no-agent fast path only (no Claude)
+//   node src/main.ts --no-agent fast path only (no model)
 // Every request is written to logs/audit.jsonl with a full timing breakdown; `npm run report` summarises it.
 import { pttKeyName } from "./config.ts"; // first: loads settings before other modules read them
 import { existsSync, mkdirSync, appendFileSync, createReadStream } from "node:fs";
@@ -10,7 +10,12 @@ import { randomUUID } from "node:crypto";
 import { Native, type Reply } from "./native.ts";
 import { summarizeSteps, type Step } from "./trace.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
-import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom } from "./agent.ts";
+import { type Trace, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom, safeToRetry, type TurnStats } from "./agent.ts";
+import { Brains, loadIntelligence, tierFor } from "./intelligence.ts";
+import type { Candidate } from "./providers/router.ts";
+import { PROVIDERS } from "./providers/registry.ts";
+import type { ProviderId } from "./providers/types.ts";
+const PROVIDER_LABEL = (p: ProviderId) => PROVIDERS[p]?.label ?? p;
 import { Focus } from "./focus.ts";
 import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
 import { Tutorial } from "./tutorial.ts";
@@ -20,9 +25,8 @@ import path from "node:path";
 
 const args = new Set(process.argv.slice(2));
 const VOICE = !args.has("--text");
-// Without an API key, voice runs the instant commands and the Claude app (connected by setup) does the thinking.
-const HAS_KEY = !!process.env.ANTHROPIC_API_KEY;
-const USE_AGENT = !args.has("--no-agent") && HAS_KEY;
+// Which models Blink may think with: none (native commands only), local, cloud, or a mix. See src/intelligence.ts.
+const INTEL = await loadIntelligence({ noAgent: args.has("--no-agent") });
 const SILENCE_MS = Number(process.env.BLINK_SILENCE_MS ?? 550);
 const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
 // ptt: hold the push-to-talk key (Right Option by default) while you talk (exact, never hears what isn't for it). wake: always listening, acts only on "Blink, …".
@@ -47,6 +51,9 @@ if (ready.actionPolicy !== 1) {
   native.close();
   throw new Error("Outdated blinkd. Run npm run build:native and restart Blink.");
 }
+const STOP_KEY = ready.emergencyStop as string | undefined;
+if (!STOP_KEY) console.log(dim("The emergency stop shortcut needs the new native helper: run npm run build:native."));
+else if (STOP_KEY === "off" && process.env.BLINK_STOP_KEY && !/^(off|none)$/i.test(process.env.BLINK_STOP_KEY)) console.log(`BLINK_STOP_KEY "${process.env.BLINK_STOP_KEY}" isn't usable: it needs one key plus ctrl, option or cmd. The emergency stop shortcut is off.`);
 if (!ready.accessibility) {
   console.log("Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow your terminal app, then restart.");
 }
@@ -55,7 +62,9 @@ void native.call("canvas", { action: "preload", html: CANVAS_HTML }); // so "ope
 
 const focus = new Focus(native);
 let pendingConfirm: ((answer: string) => void) | null = null; // a confirm question from Claude waiting for your answer
-let agent: Agent | null = null;
+let brains: Brains | null = null;
+let canvasOpen = false; // shared by every engine: what the user sees doesn't depend on which model drew it
+let stopEpoch = 0; // bumped by stop: a fast-path plan in progress checks it before each step
 // Asks you something on the island and waits for the spoken (or typed) answer.
 function ask(question: string, options?: string[]): Promise<string> {
   if (pendingConfirm) return Promise.resolve("no, another question is pending");
@@ -68,17 +77,17 @@ function ask(question: string, options?: string[]): Promise<string> {
 }
 native.ask = ask;
 { const scr = await native.call("screen"); if (scr.ok) process.env.BLINK_SCREEN = `${scr.w}x${scr.h}`; }
-if (USE_AGENT) {
-  agent = new Agent(native, focus);
-  agent.onText = (t) => native.hud(t, "done");
-  agent.onActionsDone = () => native.hud("Done", "done");
-  agent.askUser = ask;
-  agent.start();
-  const warmMs = await agent.warm();
-  console.log(dim(`Claude session warm in ${sec(warmMs)}`));
+if (INTEL.cfg.mode !== "native") {
+  brains = new Brains(INTEL, native, focus, { ask, onText: (t) => native.hud(t, "done"), onActionsDone: () => native.hud("Done", "done") });
+  if (INTEL.note) console.log(dim(INTEL.note));
+  const first = brains.primary();
+  if (first) {
+    const warmMs = await brains.engine(first).warm().catch(() => 0);
+    console.log(dim(`${first.provider} ${first.model} ready in ${sec(warmMs)}`));
+  }
 }
 
-if (!HAS_KEY && !args.has("--no-agent")) console.log("No API key: by voice Blink runs its instant commands (tabs, apps, links, find, zoom, scroll, windows). For anything that needs thinking, ask in the Claude app, which uses Blink's tools. Add a key any time with npm run setup.");
+if (!brains && !args.has("--no-agent")) console.log("No model set up: Blink runs its instant commands by voice (tabs, apps, links, find, zoom, scroll, windows). For anything that needs thinking, run npm run setup to use a free local model with Ollama or your own API key, or ask in the Claude or ChatGPT app, which can use Blink's tools.");
 
 { const room = resources(); if (lowOnRoom(room)) console.log(`⚠ The Mac is short on room: ${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free. Blink will reuse windows and won't start parallel helpers until there's more.`); }
 
@@ -157,9 +166,12 @@ const CANVAS_SHOW = /^(?:(?:open|show|start|give me|i want|i need|bring up)(?: m
 const CANVAS_HIDE = /^(?:close|hide|exit|dismiss|clear away)(?: the)? (?:canvas|whiteboard)$/;
 
 // ---------- audit log ----------
-type Heard = { text: string; input: "voice" | "typed"; speechStart?: number; lastPartial?: number; final: number; merged?: string };
+type Heard = { text: string; input: "voice" | "typed" | "shortcut"; speechStart?: number; lastPartial?: number; final: number; merged?: string };
+// path: fast (no model), model (any provider; v0.2.0 logs say "claude"), none, ignored, stop.
 type Audit = {
-  session: string; ts: string; input: Heard["input"]; text: string; path: "fast" | "claude" | "none" | "ignored"; ok: boolean; result?: string; error?: string;
+  session: string; ts: string; input: Heard["input"]; text: string; path: "fast" | "model" | "none" | "ignored" | "stop"; ok: boolean; result?: string; error?: string;
+  provider?: string; local?: boolean; route?: { mode: string; tier: string; level: number; skipped?: string[]; note?: string; attempts: { provider: string; model: string; tier: string; ok: boolean; why?: string }[] };
+  tokens?: { input: number; output: number }; costSource?: string; invalidToolCalls?: number; retries?: number; cancelled?: boolean; limit?: string; providerError?: { kind: string; message: string };
   fastTried?: { label: string; error?: string }; merged?: string; superseded?: boolean;
   frontApp?: string; namedApp?: string; model?: string; smart?: boolean; costUsd?: number; waitedForYouMs?: number; preRead?: { app: string; chars: number; ms: number; ok: boolean };
   speech?: { spokeMs: number; endpointMs: number };
@@ -199,7 +211,8 @@ async function run(h: Heard) {
   if (CANVAS_SHOW.test(nt) || CANVAS_HIDE.test(nt)) {
     const show = CANVAS_SHOW.test(nt);
     const r = process.env.BLINK_DRY === "1" ? { id: 0, ok: true, ms: 0 } : await native.call("canvas", show ? { action: "show", html: CANVAS_HTML } : { action: "hide" });
-    if (agent) agent.canvasOpen = show;
+    canvasOpen = show;
+    for (const a of brains?.all() ?? []) a.canvasOpen = show;
     native.hud(show ? "Canvas open. Describe what to draw" : "Canvas closed", "done");
     writeAudit({ ...base, path: "fast", ok: r.ok, result: show ? "canvas show" : "canvas hide", error: r.error, steps: [{ action: "canvas", target: show ? "show" : "hide", at: 0, ms: r.ms, ok: r.ok }],
       t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
@@ -217,7 +230,7 @@ async function run(h: Heard) {
     return;
   }
   // "open Chrome and Opera GX side by side": no model needed, only the profile question when Chrome has several
-  const side = agent?.canvasOpen ? null : h.text.match(/\b(?:open|put|bring up|show)\s+(?:up\s+)?(.+?)\s+and\s+(.+?)\s+side[- ]by[- ]side\b/i);
+  const side = canvasOpen ? null : h.text.match(/\b(?:open|put|bring up|show)\s+(?:up\s+)?(.+?)\s+and\s+(.+?)\s+side[- ]by[- ]side\b/i);
   if (side) {
     const apps = [side[1], side[2]].map(appName);
     let waited = 0, label = apps.join(" and ");
@@ -252,7 +265,7 @@ async function run(h: Heard) {
     console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0 - waited)}ms (not counting ${sec(waited)} waiting for you)`)}`);
     return;
   }
-  const plan = agent?.canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
+  const plan = canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
   if (plan) {
     const browser = currentBrowser(h.text, front);
     for (const s of plan.steps) {
@@ -278,8 +291,10 @@ async function run(h: Heard) {
     const steps = attempted;
     let waited = 0;
     let error: string | undefined;
+    const epoch = stopEpoch;
     for (const s of plan.steps) {
       const at = performance.now();
+      if (epoch !== stopEpoch) { error = "Stopped"; steps.push({ action: s.cmd, target: "", at: Math.round(at - p0), ms: 0, ok: false, safety: "blocked", error }); break; }
       if (s.cmd === "key" || s.cmd === "type") {
         const f = await focus.ensure();
         if (!f.ok) { steps.push({ action: "focus", target: "", at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: false, error: f.error }); error = f.error; break; }
@@ -294,67 +309,98 @@ async function run(h: Heard) {
     }
     const doneMs = Math.round(performance.now() - p0) - waited;
     const after = Date.now() - stopped - waited;
-    if (!error || !agent || steps.at(-1)?.safety === "blocked") {
+    if (!error || !brains || steps.at(-1)?.safety === "blocked") {
       native.hud(error ? `${plan.label}: ${error}` : plan.label, error ? "error" : "done");
       writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps, waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
       console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped`)}`);
       return;
     }
-    // The fast path never fails you: anything it can't do goes to Claude with the same words.
-    console.log(dim(`   fast path couldn't (${error}); asking Claude`));
+    // The fast path never fails you: anything it can't do goes to a model with the same words.
+    console.log(dim(`   fast path couldn't (${error}); asking a model`));
     fastTried = { label: plan.label, error };
   }
 
-  if (!agent) {
-    native.hud(HAS_KEY ? `No fast match: ${h.text}` : "That one needs Claude: ask in the Claude app, or add an API key with npm run setup", "error");
-    writeAudit({ ...base, path: "none", ok: false, error: "no fast match and Claude is off", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
+  if (!brains) {
+    native.hud("That needs a model: run npm run setup (Ollama is free), or ask in the Claude or ChatGPT app", "error");
+    writeAudit({ ...base, path: "none", ok: false, error: "no fast match and no model is set up", steps: attempted, fastTried, t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
     return;
   }
+  // Level 1-3: which model, decided by rules, not by a model.
+  const forDesktop = DESKTOP.test(h.text);
+  const delegating = PARALLEL.test(h.text) && (h.text.match(/\b(chrome|opera|safari|arc|firefox|brave|edge|finder|notes|slack)\b/gi) ?? []).length >= 2; // a split-up job only needs delegating
+  const tier = tierFor(h.text, { canvasOpen, desktop: forDesktop, delegating });
+  const decision = brains.decide(tier);
+  const routeInfo: NonNullable<Audit["route"]> = { mode: brains.cfg.mode, tier: decision.tier, level: decision.level, note: decision.note,
+    skipped: decision.skipped.length ? decision.skipped.map((x) => `${x.target.provider}:${x.target.model}: ${x.reason}`) : undefined, attempts: [] };
+  const refuse = (why: string) => {
+    native.hud(why, "error");
+    console.log(`✕ ${h.text}  →  ${why}`);
+    writeAudit({ ...base, path: "none", ok: false, error: why, fastTried, route: routeInfo, steps: attempted, t: { routeMs: Math.round(performance.now() - p0), actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
+  };
+  // A paid model after a local one that couldn't run: asked first, unless the user chose automatic fallback.
+  const approved = async (c: Candidate, why: string) => {
+    if (!c.upgrade || brains!.cfg.fallback === "auto") return true;
+    const answer = await ask(`${why}. Use ${PROVIDER_LABEL(c.provider)} ${c.model} instead? It's a paid cloud model.`);
+    return /^yes[.!]?$/i.test(answer.trim());
+  };
+  let cand = decision.candidates[0];
+  if (!cand) { refuse(decision.refused ?? "No model can do that"); return; }
+  if (!(await approved(cand, decision.skipped[0] ? `${decision.skipped[0].target.model} isn't available (${decision.skipped[0].reason})` : "The local model isn't available"))) { refuse("Stayed local: no cloud request was made"); return; }
+  let eng = brains.engine(cand);
+  eng.canvasOpen = canvasOpen;
   if (SCOLD.test(h.text)) { // the pout goes up the moment you finish, no model in the way
     const [w, ht] = (process.env.BLINK_SCREEN ?? "1920x1080").split("x").map(Number);
     void native.call("draw", { ttl: 8000, items: [{ type: "sticker", name: "pout", say: "boohoo", x: Math.round(w / 2 - 230), y: Math.round(ht / 2 - 160), size: 230 }] });
   }
   native.hud(h.text, "command");
-  agent.prewarmFor(h.text); // helpers start now, while the main agent is still planning
-  const me = { text: h.text, final: h.final, superseded: false };
+  eng.prewarmFor(h.text); // helpers start now, while the main agent is still planning
+  const me = { text: h.text, final: h.final, superseded: false, stopped: false };
   lastClaude = me;
-  // Questions about a page: read it now, in parallel with the snapshot, so Claude can answer in one call.
+  // Questions about a page: read it now, in parallel with the snapshot, so the model can answer in one call.
   const target = namedApp(h.text) ?? currentApp(front);
-  const forDesktop = DESKTOP.test(h.text);
   const pageP = !forDesktop && target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
     ? native.call("text", { app: target, max: 6000, settle: true }, 3500) : undefined;
-  // "show me my desktop and…": windows go away and the icons are read now, so Claude can draw straight away
-  const desktopP = forDesktop && !DRY ? agent.scanDesktop() : undefined;
+  // "show me my desktop and…": windows go away and the icons are read now, so the model can draw straight away
+  const desktopP = forDesktop && !DRY ? eng.scanDesktop() : undefined;
   const [look, page, situ, desktop] = await Promise.all([forDesktop ? { snap: undefined, waitedMs: 0, note: "" } : takeSnapshot(h.text), pageP, situation(h.text, front), desktopP]);
-  // a split-up job only needs delegating (cheap model); the helpers pick their own
-  const delegating = PARALLEL.test(h.text) && (h.text.match(/\b(chrome|opera|safari|arc|firefox|brave|edge|finder|notes|slack)\b/gi) ?? []).length >= 2;
-  const smart = (needsSmart(h.text) && !delegating && !desktop) || agent.canvasOpen; // desktop notes: the quick model writes them fine
   const sentPerf = performance.now();
-  let s = await agent.send(h.text, { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop }, smart);
-  // The quick model gave up: one more go on the stronger model, told to try harder. Costs more only when it's needed.
-  if (!smart && !me.superseded && !s.blocked && GAVE_UP.test(s.result ?? "")) {
-    console.log(dim(`   quick model gave up ("${String(s.result).slice(0, 60)}…"); trying again on the stronger model`));
-    const first = s;
-    const offset = Math.round(performance.now() - sentPerf);
-    s = await agent.send(`${h.text}\n\n(First try ended with: "${String(first.result).slice(0, 300)}". Try harder: use the site's search, open the most relevant page and read it, try a second route before giving up.)`,
-      { currentApp: target, situation: situ }, true);
-    s.trace = {
-      steps: [...first.trace.steps, ...s.trace.steps.map(x => ({ ...x, at: x.at + offset }))],
-      looks: [...first.trace.looks, ...s.trace.looks.map(x => ({ ...x, at: x.at + offset }))],
-      calls: [...first.trace.calls, ...s.trace.calls.map(x => ({ ...x, at: x.at + offset, end: x.end === undefined ? undefined : x.end + offset }))],
-    };
-    s = { ...s, firstActionAt: first.firstActionAt ?? s.firstActionAt, ttftMs: first.ttftMs ?? s.ttftMs,
-      costUsd: (s.costUsd ?? 0) + (first.costUsd ?? 0), modelCalls: s.modelCalls + first.modelCalls,
-      steps: first.steps + s.steps, waitedForUserMs: s.waitedForUserMs + first.waitedForUserMs };
+  const ctx = { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop };
+  let s = await eng.send(h.text, ctx, tier !== "fast", false, cand.model);
+  canvasOpen = eng.canvasOpen;
+  routeInfo.attempts.push({ provider: cand.provider, model: cand.model, tier: cand.tier, ok: s.ok, why: s.providerError?.kind ?? s.limit });
+  // One more try at most: a stronger tier when the model gave up, the next provider when this one failed.
+  // Never after a stop, a block, an approved action or an action whose outcome is unknown.
+  const gaveUp = s.ok && GAVE_UP.test(s.result ?? "");
+  if (!me.superseded && !me.stopped && safeToRetry(s) && !s.limit && (gaveUp || s.providerError)) {
+    const nextTier = gaveUp && tier === "fast" ? "smart" : tier;
+    const next = brains.decide(nextTier, [cand]).candidates[0];
+    const why = gaveUp ? `${cand.model} couldn't do it` : `${cand.model} failed (${s.providerError!.message.slice(0, 80)})`;
+    if (next && (await approved(next, why))) {
+      console.log(dim(`   ${why}; trying ${next.provider} ${next.model}`));
+      const first = s;
+      const offset = Math.round(performance.now() - sentPerf);
+      const done = first.trace.steps.filter((x) => x.ok).map((x) => `${x.action} ${x.target}`.trim()).slice(0, 12);
+      eng = brains.engine(next);
+      eng.canvasOpen = canvasOpen;
+      s = await eng.send(`${h.text}\n\n(A first try ended with: "${String(first.result).slice(0, 300)}".${done.length ? ` Already done, don't repeat: ${done.join("; ")}.` : ""} Try harder: use the site's search, open the most relevant page and read it, try a second route before giving up.)`,
+        { currentApp: target, situation: situ }, nextTier !== "fast", false, next.model);
+      canvasOpen = eng.canvasOpen;
+      routeInfo.attempts.push({ provider: next.provider, model: next.model, tier: next.tier, ok: s.ok, why: s.providerError?.kind ?? s.limit });
+      s = merge(first, s, offset);
+      cand = next;
+    }
   }
   const end = performance.now();
   const actionsDone = s.actionsDoneAt ?? end;
   const afterStopped = Math.round(Date.now() - (end - actionsDone) - stopped - s.waitedForUserMs);
   const fromStart = (t?: number) => (t === undefined ? undefined : Math.round(t - p0));
-  const shift = Math.round(sentPerf - p0); // trace times are relative to sending to Claude; the log is relative to the request
+  const shift = Math.round(sentPerf - p0); // trace times are relative to sending to the model; the log is relative to the request
   writeAudit({
-    ...base, path: "claude", ok: s.ok && !me.superseded, result: s.result, error: me.superseded ? "superseded: merged into the next utterance" : s.ok ? undefined : s.result,
-    superseded: me.superseded || undefined, merged: h.merged, fastTried, namedApp: namedApp(h.text), model: agent.model, smart, costUsd: s.costUsd, helpers: s.helpers,
+    ...base, path: "model", ok: s.ok && !me.superseded && !me.stopped, result: s.result,
+    error: me.stopped ? "stopped by the user" : me.superseded ? "superseded: merged into the next utterance" : s.ok ? undefined : s.result,
+    superseded: me.superseded || undefined, merged: h.merged, fastTried, namedApp: namedApp(h.text), model: s.model ?? eng.model, provider: s.provider ?? cand.provider, local: s.local,
+    smart: tier !== "fast", costUsd: s.costUsd, costSource: s.costSource, tokens: s.tokens, helpers: s.helpers, route: routeInfo,
+    invalidToolCalls: s.invalidToolCalls || undefined, retries: s.retries || undefined, cancelled: s.cancelled || me.stopped || undefined, limit: s.limit, providerError: s.providerError,
     preRead: page ? { app: String(page.app ?? ""), chars: Number(page.chars ?? 0), ms: page.ms, ok: page.ok } : undefined,
     t: { routeMs: Math.round(sentPerf - p0 - look.waitedMs), snapshotWaitMs: look.waitedMs, snapshot: look.note, ttftMs: s.ttftMs,
       firstActionMs: fromStart(s.firstActionAt), actionsDoneMs: fromStart(actionsDone)!, replyMs: fromStart(end), afterStoppedMs: afterStopped },
@@ -363,14 +409,33 @@ async function run(h: Heard) {
     looks: s.trace.looks.map((x) => ({ ...x, at: x.at + shift })),
     calls: s.trace.calls.map((c) => ({ at: c.at + shift, ttft: c.ttft, end: c.end === undefined ? undefined : c.end + shift })),
   });
+  if (me.stopped) return;
   if (me.superseded) { console.log(dim(`   ↳ "${h.text}" merged into the next utterance`)); return; }
   const failed = s.trace.steps.filter((x) => !x.ok);
-  console.log(`${s.ok && !failed.length ? "◆" : "✕"} ${h.text}  →  ${s.result ?? ""}  ${dim(`[${agent.model.replace("claude-", "")}]`)}`);
+  const cost = s.costSource === "local" ? "local, $0" : s.costUsd !== undefined ? `$${s.costUsd.toFixed(4)}` : "cost unknown";
+  console.log(`${s.ok && !failed.length ? "◆" : "✕"} ${h.text}  →  ${s.result ?? ""}  ${dim(`[${(s.provider ?? cand.provider) === "anthropic" ? "" : `${s.provider ?? cand.provider} `}${(s.model ?? eng.model).replace("claude-", "")}]`)}`);
   console.log(dim(`   ${spoke}snapshot ${look.note}${page ? ` · page read ${page.ms}ms (${page.chars} chars)` : ""} · ttft ${s.ttftMs ?? "?"}ms · ${s.modelCalls} model calls, ${s.steps} steps` +
-    ` · first action ${fromStart(s.firstActionAt) ?? "–"}ms · done ${fromStart(actionsDone)}ms = ${sec(afterStopped)} after you stopped` +
-    `${s.costUsd !== undefined ? ` · $${s.costUsd.toFixed(4)}` : ""}`));
+    ` · first action ${fromStart(s.firstActionAt) ?? "–"}ms · done ${fromStart(actionsDone)}ms = ${sec(afterStopped)} after you stopped · ${cost}`));
   for (const f of failed) console.log(dim(`   step failed: ${f.action} ${f.target}: ${f.error}`));
   if (!s.ok) native.hud(`Failed: ${s.result}`, "error");
+}
+
+// Two attempts at one request, as one audit row: every step and model call kept, costs added (unknown stays unknown).
+function merge(first: TurnStats, s: TurnStats, offset: number): TurnStats {
+  return {
+    ...s,
+    trace: {
+      steps: [...first.trace.steps, ...s.trace.steps.map((x) => ({ ...x, at: x.at + offset }))],
+      looks: [...first.trace.looks, ...s.trace.looks.map((x) => ({ ...x, at: x.at + offset }))],
+      calls: [...first.trace.calls, ...s.trace.calls.map((x) => ({ ...x, at: x.at + offset, end: x.end === undefined ? undefined : x.end + offset }))],
+    },
+    firstActionAt: first.firstActionAt ?? s.firstActionAt, ttftMs: first.ttftMs ?? s.ttftMs,
+    costUsd: first.costUsd === undefined || s.costUsd === undefined ? undefined : first.costUsd + s.costUsd,
+    costSource: first.costSource === s.costSource ? s.costSource : first.costUsd === undefined || s.costUsd === undefined ? "unknown" : s.costSource,
+    tokens: { input: (first.tokens?.input ?? 0) + (s.tokens?.input ?? 0), output: (first.tokens?.output ?? 0) + (s.tokens?.output ?? 0) },
+    modelCalls: s.modelCalls + first.modelCalls, steps: first.steps + s.steps, waitedForUserMs: s.waitedForUserMs + first.waitedForUserMs,
+    invalidToolCalls: (first.invalidToolCalls ?? 0) + (s.invalidToolCalls ?? 0), retries: (first.retries ?? 0) + (s.retries ?? 0),
+  };
 }
 
 // ---------- voice ----------
@@ -378,17 +443,25 @@ let speechStart: number | undefined;
 let lastPartial: number | undefined;
 native.on("speech_start", (e) => { speechStart = e.t as number; void startPrefetch(); });
 const STOP = /^(stop|cancel|wait|no stop|stop it|stop stop|hold on|never ?mind|abort|no no|stop that|no stop doing that|ruko|ruk jao|bas|band karo|para|alto|detente|arrête|arrete|stopp|halt)$/;
+// Stop: a pending question is answered no, the fast path halts before its next step, and every engine and helper
+// stops dispatching. The emergency shortcut and the spoken or typed word all land here.
 async function stopAll(h: Heard) {
   const at = Date.now();
+  stopEpoch++;
+  void native.call("halt"); // blinkd drops any action it received before this moment
   if (pendingConfirm) pendingConfirm("no, stop");
-  if (agent?.busy) { if (lastClaude) lastClaude.superseded = true; await agent.q.interrupt().catch(() => {}); }
+  const busy = brains?.busy();
+  if (busy && lastClaude) lastClaude.stopped = true;
+  if (tutorial?.active) tutorial.handle("stop");
+  await brains?.interruptAll();
   native.hud("Stopped", "done");
-  console.log(`■ stopped  ${dim(`${Date.now() - at}ms`)}`);
-  writeAudit({ session: SESSION, ts: new Date().toISOString(), input: h.input, text: h.text, path: "fast", ok: true, result: "stop",
-    steps: [{ action: "interrupt", target: "", at: 0, ms: Date.now() - at, ok: true }], t: { routeMs: 0, actionsDoneMs: Date.now() - at, afterStoppedMs: Date.now() - (h.lastPartial ?? at) } });
+  console.log(`■ stopped${busy ? ` ${busy.provider} ${busy.model}` : ""}  ${dim(`${Date.now() - at}ms`)}`);
+  writeAudit({ session: SESSION, ts: new Date().toISOString(), input: h.input, text: h.text, path: "stop", ok: true, result: "stop", provider: busy?.provider,
+    steps: [{ action: "interrupt", target: busy ? `${busy.provider}:${busy.model}` : "", at: 0, ms: Date.now() - at, ok: true }], t: { routeMs: 0, actionsDoneMs: Date.now() - at, afterStoppedMs: Date.now() - (h.lastPartial ?? at) } });
 }
+native.on("emergency_stop", () => void stopAll({ text: "emergency stop", input: "shortcut", final: Date.now() }));
 let fragment: Heard | null = null;
-let lastClaude: { text: string; final: number; superseded: boolean } | null = null;
+let lastClaude: { text: string; final: number; superseded: boolean; stopped?: boolean } | null = null; // the latest request sent to a model
 const GREETING = /^(hello|hi|hey|thanks|thank you|ok|okay|yes|no|yeah|hmm|um|uh|listen)( listen)*$/;
 // "pause listening" makes Blink ignore speech (talking to someone, or dictating elsewhere) until "resume listening".
 let paused = false;
@@ -428,7 +501,8 @@ function onFinal(h: Heard) {
   if (GREETING.test(normalize(h.text))) { native.hud(`Ignored “${h.text}”`, "done"); writeAudit({ session: SESSION, ts: new Date().toISOString(), input: "voice", text: h.text, path: "ignored", ok: true, result: "greeting", steps: [], t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: 0 } }); return; }
   if (words.length <= 1 && !fastPlan(h.text)) { fragment = h; native.hud(`${h.text}…`, "listening"); return; }
   // Said again before anything happened: it continues the command in flight, so merge instead of starting over.
-  if (lastClaude && agent?.busy && !agent.stats.firstActionAt && h.final - lastClaude.final < 2500) {
+  const inFlight = brains?.busy();
+  if (lastClaude && inFlight && !inFlight.stats.firstActionAt && h.final - lastClaude.final < 2500) {
     lastClaude.superseded = true;
     h.merged = lastClaude.text;
     h.text = `${lastClaude.text} ${h.text}`;
@@ -490,7 +564,8 @@ function startTutorial() {
   tutorial = new Tutorial(native, pttKeyName(), w, h, () => { try { writeFileSync(TUTORIAL_DONE, new Date().toISOString()); } catch {} });
   tutorial.start();
 }
-console.log(`Blink ready${agent ? ` · Claude ${agent.model}` : " · fast path only"} · logging to ${LOG} (session ${SESSION}). ${VOICE ? "Speak, or type" : "Type"} a command; Ctrl+C quits.`);
+console.log(`Blink ready · ${brains ? brains.describe() : "native commands only"} · logging to ${LOG} (session ${SESSION}). ${VOICE ? "Speak, or type" : "Type"} a command; Ctrl+C quits.`);
+if (STOP_KEY && STOP_KEY !== "off") console.log(dim(`Emergency stop: ${STOP_KEY} (from any app) stops everything Blink is doing.`));
 if (VOICE) console.log(MODE === "ptt"
   ? `Hold ${pttKeyName()} while you talk; release to send. (Change this with npm run setup.)`
   : MODE === "wake" ? "Start commands with \"Blink, …\". Everything else is ignored."
