@@ -83,9 +83,16 @@ export type TurnStats = {
   approvedActions?: number; // consequential actions the user approved: no automatic retry or escalation after these
   uncertain?: boolean; // an action timed out, so it may or may not have happened: no automatic retry either
   recoveredToolCalls?: number; // complete calls a local model wrote as text, recovered and then validated like any other
+  refusals?: number; // steps the shared policy refused before dispatch
   intent?: { used: boolean; reason?: string; steps?: { action: string; value: string }[]; outcome?: string }; // intent mode, for small local models
 };
 export const newStats = (): TurnStats => ({ modelCalls: 0, steps: 0, ok: true, waitedForUserMs: 0, trace: { calls: [], steps: [], looks: [] } });
+
+// A warm-up request costs money: opt-in only, and never past a spending limit.
+export function paidWarmupAllowed(model: string): boolean {
+  if (process.env.BLINK_PAID_WARMUP !== "1") return false;
+  return canSpend({ provider: "anthropic", model, local: false, taskSoFar: 0, estimate: null }).ok;
+}
 
 // Repeating a request is safe only when nothing irreversible may already have happened.
 export const safeToRetry = (s: TurnStats) => !s.blocked && !s.cancelled && !s.approvedActions && !s.uncertain;
@@ -834,10 +841,12 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
     void this.read(q);
   }
 
-  // Starts the session process and caches the prompt before the first real command.
+  // Starts the session process. Caching the prompt ahead of the first command is a paid request nobody asked for, so it
+  // only happens with BLINK_PAID_WARMUP=1, and then only inside the spending limits. Without it the first command pays
+  // for the prompt itself (counted against that task like any other call).
   async warm(): Promise<number> {
     const t = performance.now();
-    await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready", {}, false, true);
+    if (paidWarmupAllowed(this.model)) await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready", {}, false, true);
     this.warming = false;
     return performance.now() - t;
   }
@@ -931,6 +940,8 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           st.costSource = "sdk-reported";
           st.tokens = { input: this.turnTokens.input, output: this.turnTokens.output };
           const own = total >= this.costSoFarBefore ? total - this.costSoFarBefore : total;
+          // The task's spend includes this engine's calls, so a fallback or helper after it sees the whole cost.
+          if (!this.warming && this.task) { this.task.spend.usd += own; this.task.spend.calls += st.modelCalls; }
           recordUsage({ ts: new Date().toISOString(), provider: "anthropic", model: this.model, local: false, tier: this.warming ? "warmup" : undefined,
             calls: st.modelCalls, inputTokens: st.tokens.input, outputTokens: st.tokens.output, usd: own, costSource: "sdk-reported", ms: Math.round(performance.now() - this.sentAt), ok: st.ok });
           this.busy = false;

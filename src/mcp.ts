@@ -47,6 +47,7 @@ if (import.meta.main) {
 
   const agent = new Agent(native, new Focus(native));
   agent.model = process.env.BLINK_MCP_CLIENT ?? "mcp-client"; // the client's model is unknown to Blink; routes say so
+  agent.origin = "mcp"; // an MCP client drives the tools: the same policy, recorded as its own origin
   const server = new McpServer({ name: "blink", version: "0.3.0" }, { instructions: MCP_INSTRUCTIONS });
   registerTools(server, mcpTools(agent));
   await server.connect(new StdioServerTransport());
