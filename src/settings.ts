@@ -62,6 +62,8 @@ export const SETTINGS: Record<string, { about: string; check: Check; group: stri
   BLINK_PTT_KEYCODE: { group: "Listening", about: "61 Right Option, 54 Right Command, 62 Right Control, 63 Fn", check: oneOf("61", "54", "62", "63") },
   BLINK_LOCALE: { group: "Listening", about: "speech language, e.g. en-US", check: any },
   BLINK_STT: { group: "Listening", about: "apple or whisper", check: oneOf("apple", "whisper") },
+  BLINK_VOICE: { group: "Listening", about: "auto: hands-free listening finds the end of a sentence from the audio; classic: Apple's listener as in v0.2", check: oneOf("auto", "classic") },
+  BLINK_WHISPER_FALLBACK: { group: "Listening", about: "0 stops asking whisper when Apple's words aren't a command (hands-free)", check: flag },
   BLINK_SILENCE_MS: { group: "Listening", about: "silence that ends a command, in ms", check: int(200, 3000) },
 };
 

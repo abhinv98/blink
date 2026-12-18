@@ -18,6 +18,7 @@ import { installLocalOnlyGuard } from "./netguard.ts";
 import { fenced } from "./policy.ts";
 import { isProfileCommand, profileCommand } from "./profiles.ts";
 import { COUNT_TABS, LIST_APPS } from "./hearing.ts";
+import { startHandsFree, VOICELAB, type Hearing } from "./listen.ts";
 import { chromeProfilesInOrder, installedApps } from "./names.ts";
 import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
@@ -183,10 +184,10 @@ const CANVAS_SHOW = /^(?:(?:open|show|start|give me|i want|i need|bring up)(?: m
 const CANVAS_HIDE = /^(?:close|hide|exit|dismiss|clear away)(?: the)? (?:canvas|whiteboard)$/;
 
 // ---------- audit log ----------
-type Heard = { text: string; input: "voice" | "typed" | "shortcut"; speechStart?: number; lastPartial?: number; final: number; merged?: string };
+type Heard = { text: string; input: "voice" | "typed" | "shortcut"; speechStart?: number; lastPartial?: number; final: number; merged?: string; hearing?: Hearing };
 // path: fast (no model), model (any provider; v0.2.0 logs say "claude"), none, ignored, stop.
 type Audit = {
-  session: string; ts: string; input: Heard["input"]; text: string; path: "fast" | "model" | "none" | "ignored" | "stop"; ok: boolean; result?: string; error?: string;
+  session: string; ts: string; input: Heard["input"]; text: string; hearing?: Hearing; path: "fast" | "model" | "none" | "ignored" | "stop"; ok: boolean; result?: string; error?: string;
   provider?: string; local?: boolean; route?: { mode: string; tier: string; level: number; skipped?: string[]; note?: string; attempts: { provider: string; model: string; tier: string; ok: boolean; why?: string }[] };
   tokens?: { input: number; output: number }; costSource?: string; invalidToolCalls?: number; retries?: number; cancelled?: boolean; limit?: string; providerError?: { kind: string; message: string };
   task?: ReturnType<typeof taskRecord>; outcome?: Outcome;
@@ -221,7 +222,7 @@ async function run(h: Heard, task: Task) {
   const stopped = h.lastPartial ?? t0;
   const front = String((await native.call("frontmost")).name ?? "");
   const base = {
-    session: SESSION, ts: new Date(t0).toISOString(), input: h.input, text: h.text, frontApp: front,
+    session: SESSION, ts: new Date(t0).toISOString(), input: h.input, text: h.text, hearing: h.hearing, frontApp: front,
     speech: h.lastPartial ? { spokeMs: Math.round(h.lastPartial - (h.speechStart ?? h.lastPartial)), endpointMs: Math.round(h.final - h.lastPartial) } : undefined,
   };
   const spoke = base.speech ? `spoke ${sec(base.speech.spokeMs)}, endpoint ${base.speech.endpointMs}ms + ` : "";
@@ -560,7 +561,21 @@ native.on("mic_connected", (e) => { console.log(dim(`microphone connected: ${e.m
 native.on("mic_lost", (e) => { console.log(`microphone disconnected: ${e.mic}. Waiting for it to come back…`); native.hud(`${e.mic} disconnected`, "error"); });
 native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.exit(1); });
 
-if (VOICE) {
+// Hands-free (always or wake): the voice pipeline in src/listen.ts. Push-to-talk, "any language" speech and
+// BLINK_VOICE=classic keep blinkd's own listener.
+const HANDS_FREE = VOICE && MODE !== "ptt" && process.env.BLINK_VOICE !== "classic" && process.env.BLINK_STT !== "whisper" && existsSync(VOICELAB);
+if (HANDS_FREE) {
+  console.log(dim("starting the microphone (first run: allow Microphone and Speech Recognition for voicelab)…"));
+  const whisper = process.env.BLINK_WHISPER_FALLBACK !== "0" && !lowOnRoom();
+  const r = await startHandsFree({ locale: LOCALE, hints: speechHints(), whisper, file: process.env.BLINK_VOICE_FILE,
+    onSpeechStart: () => { speechStart = Date.now(); void startPrefetch(); },
+    onPartial: (t) => { lastPartial = Date.now(); if (!paused) native.hud(t, "listening"); },
+    onHold: (w) => { if (!paused) native.hud(`… ${w}`, "listening"); },
+    onHeard: (v) => { speechStart = lastPartial = undefined; onFinal({ text: v.text, input: "voice", speechStart: v.speechStart, lastPartial: v.lastPartial, final: v.final, hearing: v.hearing }); },
+    log: (m) => console.log(dim(`   ${m}`)) });
+  if (r.ok) console.log(dim(`listening hands-free on ${r.mic} (${LOCALE}, on-device; the end of a sentence is found from the audio${whisper ? "; whisper is asked when the words aren't a command" : ""})`));
+  else console.log(`Voice is off: ${r.error}. Type commands instead.`);
+} else if (VOICE) {
   console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
   const [r, werr] = await Promise.all([
     native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY, hints: speechHints() }, 120000),
