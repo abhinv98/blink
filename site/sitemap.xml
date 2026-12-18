@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://use2blink.dev/</loc></url>
-  <url><loc>https://use2blink.dev/progress/</loc></url>
-  <url><loc>https://use2blink.dev/contact/</loc></url>
+  <url><loc>https://use2blink.dev/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/low-cost-computer-use/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/skydive-alternative/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/macos-voice-commands/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/mcp-server/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/benchmarks/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/progress/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://use2blink.dev/contact/</loc><lastmod>2026-12-18</lastmod></url>
 </urlset>

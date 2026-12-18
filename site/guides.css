@@ -1,0 +1,66 @@
+/* Field guides use the same type, eye and pill shapes as the homepage. */
+.reading main { width: min(1420px, 100% - 2 * var(--m)); margin: auto; }
+.intro, .chapter, .related { display: grid; grid-template-columns: 5fr 7fr; gap: 5vw; align-items: start; }
+.intro { grid-template-columns: 7fr 5fr; align-items: center; padding: clamp(120px, 13vw, 196px) 0 clamp(72px, 10vw, 140px); }
+.intro nav, .sample-top, .sample-actions { font-size: var(--step-small); font-weight: 500; }
+.intro nav { color: var(--muted); word-spacing: .12em; margin-bottom: 32px; }
+.intro h1 { font-size: clamp(3rem, 6vw, 6rem); letter-spacing: -.04em; line-height: .98; text-wrap: balance; }
+.intro h1 + p { margin: 26px 0; max-width: 34em; text-wrap: pretty; }
+.sample { background: var(--accent); color: var(--ink); padding: clamp(28px, 4vw, 68px); border-radius: clamp(42px, 6vw, 96px); transform: rotate(2deg); margin-inline: 2%; }
+.sample-top, .sample-actions { display: flex; align-items: center; gap: 12px; }
+.feature { font: 300 clamp(2rem, 3.7vw, 4rem)/1.04 var(--display); text-wrap: balance; letter-spacing: -.035em; margin: clamp(38px, 6vw, 88px) 0 20px; }
+.detail { max-width: 29em; text-wrap: pretty; }
+.sample-actions { margin-top: 30px; justify-content: space-between; }
+.sample-actions[hidden] { display: none; }
+.sample-actions button { border: 0; background: var(--ink); color: white; font: inherit; border-radius: var(--pill); padding: 13px 18px; cursor: pointer; }
+.sample-actions button span { margin-left: 6px; }
+.sample-actions button:hover { background: #234f39; }
+.sample:has(.sample-actions) { transform: none; margin-inline: 0; }
+.sample:has(.sample-actions) .feature { min-height: 3.12em; margin-top: 32px; font-size: clamp(1.8rem, 3.2vw, 3.4rem); }
+.sample:has(.sample-actions) .detail { min-height: 4.5em; }
+.ticks { display: flex; gap: 1.5%; margin-top: 36px; }
+.ticks i { flex: 1; height: 58px; border-radius: var(--pill); background: var(--ink); }
+.ticks i:nth-last-child(-n+3) { background: transparent; border: 2px solid; }
+.chapter, .related { border-top: 1px solid #0d2a1c45; padding: clamp(40px, 6vw, 92px) 0; }
+.chapter h2, .related h2 { font-size: clamp(2rem, 3.65vw, 3.7rem); text-wrap: balance; }
+.copy { min-width: 0; max-width: 43em; overflow-wrap: anywhere; }
+.copy > * + * { margin-top: 1.2em; }
+.copy :is(a, code) { text-decoration-thickness: 1px; }
+.copy a:hover, .related a:hover, .intro nav a:hover { background-color: var(--accent); }
+.copy code { font: .87em/1.5 ui-monospace, monospace; }
+.copy pre { margin-bottom: 0; padding: 24px; background: var(--ink); color: var(--paper); border-radius: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy pre code { font-size: clamp(.8rem, 1.2vw, 1.1rem); }
+.copy table { width: 100%; border-collapse: collapse; font-size: clamp(1rem, 1.2vw, 1.1rem); }
+.copy :is(th,td) { text-align: left; padding: 15px 18px 15px 0; vertical-align: top; border-bottom: 1px solid #0d2a1c25; }
+.copy :is(th,td):last-child { padding-right: 0; }
+.copy th { font-weight: 500; }
+.copy thead th { font-size: var(--step-small); color: var(--muted); }
+.copy th:first-child { width: 37%; }
+#results td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#results th:first-child { width: auto; }
+.related div { display: flex; flex-direction: column; align-items: start; gap: 10px; font: 300 var(--step-lead)/1.25 var(--display); }
+.related a { text-decoration: none; }
+.related a::after { content: " ↗"; }
+.reading .foot { margin-top: 50px; }
+@media(max-width: 820px) {
+  .intro, .chapter, .related { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .intro h1 { font-size: clamp(2.75rem, 9vw, 5rem); }
+  .intro nav { margin-bottom: 22px; }
+  .sample { transform: none; margin: 0; }
+  .sample .feature { margin-top: 36px; }
+  .sample:has(.sample-actions) .feature { min-height: 0; }
+  .sample:has(.sample-actions) .detail { min-height: 0; }
+}
+@media(max-width: 550px) {
+  .copy :is(th,td) { font-size: .92rem; padding: 12px 8px 12px 0; }
+  .copy th:first-child { width: 31%; }
+  .sample { padding: 26px 22px; }
+  .copy pre { padding: 18px; }
+  #results table, #results tbody { display: block; }
+  #results thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); }
+  #results tbody tr { display: flex; flex-wrap: wrap; gap: 4px 15px; padding: 16px 0; border-bottom: 1px solid #0d2a1c25; }
+  #results tbody :is(th,td) { border: 0; padding: 0; }
+  #results tbody th { flex-basis: 100%; font-size: 1rem; }
+  #results tbody td { color: var(--muted); }
+  #results tbody td:last-child::before { content: "Check · "; }
+}

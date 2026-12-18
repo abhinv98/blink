@@ -1,8 +1,8 @@
-# Blink
+# Blink: open-source computer use for macOS
 
-Voice control for your Mac, presented by GroundUP. Hold a key, say what you want, let go, and Blink does it.
+Control your Mac by voice. Hold a key, say what you want, let go, and Blink does it. Everyday commands run with no LLM call and no API key; Claude steps in only when a task needs thinking. Presented by GroundUP.
 
-**[use2blink.dev](https://use2blink.dev/)** · [Release timeline](https://use2blink.dev/progress/) · [Benchmarks](docs/benchmark.md)
+**[use2blink.dev](https://use2blink.dev/)** · [Low-cost computer use](https://use2blink.dev/low-cost-computer-use/) · [Skydive alternative](https://use2blink.dev/skydive-alternative/) · [MCP server for Claude Desktop](https://use2blink.dev/mcp-server/) · [Release timeline](https://use2blink.dev/progress/) · [Benchmarks](docs/benchmark.md)
 
 "Go back to the GitHub tab." "Open the Kipling link." "Find pricing on this page." "Open Chrome and Opera GX side by side." "Show me my desktop and put a note on it about my folders." It works in any language.
 

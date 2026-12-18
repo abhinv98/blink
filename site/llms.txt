@@ -1,0 +1,25 @@
+# Blink
+
+> Blink is an open-source (MIT) computer-use agent for macOS by GroundUP. You control your Mac by voice or typed commands. Everyday actions such as switching tabs and apps, opening sites, finding text on a page, pressing a link by name, zooming, scrolling and putting windows side by side run locally through macOS Accessibility, with no LLM call and no API key. Requests that need reasoning go to Claude, either with an Anthropic API key or through Claude Desktop, which connects to Blink's local MCP server and uses your Claude plan.
+
+Key facts:
+
+- Platform: macOS 14 or later, Node.js 23.6 or later, Apple's Command Line Tools. Written in TypeScript with a Swift native helper.
+- Cost: built-in commands have no model fee. In a saved run of 12 typed commands, 9 took the native route with no model call. Claude Haiku requests cost about $0.003 (median) and Sonnet requests a few cents.
+- Speed: native commands take about 70 ms (median) on an 8 GB M-series Mac mini.
+- Relation to OpenAI Skydive: Blink is an open-source alternative. Skydive streams the screen to a large model. Blink reads the screen as text and calls a model only when needed. In the project's own measurements, Blink was faster at structural actions such as find on page and returning to an earlier tab, while Skydive was faster when it acted during speech and stronger at visual tasks, dragging and games.
+- Limits: macOS only. Precise drags, games, canvases and CAPTCHAs need screenshots and a model. Blink is an app and MCP server, not an importable library.
+
+## Guides
+
+- [Low-cost computer use for macOS](https://use2blink.dev/low-cost-computer-use/): where computer-use costs come from and how to keep Blink at $0
+- [Mac voice commands without an API key](https://use2blink.dev/macos-voice-commands/): built-in commands that need no model
+- [macOS MCP server for Claude Desktop](https://use2blink.dev/mcp-server/): setup, tool list and access limits
+- [Blink vs OpenAI Skydive](https://use2blink.dev/skydive-alternative/): practical comparison
+- [Mac computer-use benchmarks](https://use2blink.dev/benchmarks/): recorded timings, routes and outcome checks
+
+## Source
+
+- [GitHub repository](https://github.com/abhinv98/blink): code, README and install steps
+- [Benchmark notes](https://github.com/abhinv98/blink/blob/main/docs/benchmark.md): Blink vs Skydive measurements and method
+- [Release timeline](https://use2blink.dev/progress/): what each version can do

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-546WCBW9"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>macOS MCP server for Claude Desktop | Blink</title>
+  <meta name="description" content="Connect Blink’s open-source Mac control tools to Claude Desktop over local stdio. Configure the server, test a read-only command and review access limits.">
+  <link rel="canonical" href="https://use2blink.dev/mcp-server/">
+  <meta name="robots" content="max-image-preview:large">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blink">
+  <meta property="og:url" content="https://use2blink.dev/mcp-server/">
+  <meta property="og:title" content="macOS MCP server for Claude Desktop | Blink">
+  <meta property="og:description" content="Connect Blink’s open-source Mac control tools to Claude Desktop over local stdio. Configure the server, test a read-only command and review access limits.">
+  <meta property="og:image" content="https://use2blink.dev/media/blink.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Blink by GroundUP. Open-source voice control for Mac.">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://use2blink.dev/mcp-server/#page",
+      "url": "https://use2blink.dev/mcp-server/",
+      "name": "macOS MCP server for Claude Desktop | Blink",
+      "description": "Connect Blink’s open-source Mac control tools to Claude Desktop over local stdio. Configure the server, test a read-only command and review access limits.",
+      "inLanguage": "en",
+      "isPartOf": {
+        "@id": "https://use2blink.dev/#website"
+      },
+      "about": {
+        "@id": "https://use2blink.dev/#blink"
+      },
+      "breadcrumb": {
+        "@id": "https://use2blink.dev/mcp-server/#path"
+      }
+    },
+    {
+      "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+      "@id": "https://use2blink.dev/#blink",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "macOS 14 or later",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "name": "Blink",
+      "url": "https://use2blink.dev/",
+      "codeRepository": "https://github.com/abhinv98/blink",
+      "license": "https://github.com/abhinv98/blink/blob/main/LICENSE",
+      "programmingLanguage": [
+        "TypeScript",
+        "Swift"
+      ],
+      "runtimePlatform": "macOS 14+, Node.js 23.6+"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://use2blink.dev/mcp-server/#path",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Blink",
+          "item": "https://use2blink.dev/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "MCP server",
+          "item": "https://use2blink.dev/mcp-server/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+  <meta name="theme-color" content="#f7f7f7">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=hello1">
+  <script defer src="/brand.js?v=hello1"></script>
+  <script type="module" src="/footer.js?v=eyes2"></script>
+  <link rel="stylesheet" href="/guides.css">
+  <script defer src="/guides.js"></script>
+</head>
+<body id="top" class="reading">
+  <header class="top">
+    <a class="brand" href="/" aria-label="Blink, home"><img src="/logo.svg" alt="" width="46" height="22"><span>blink</span></a>
+    <nav class="top-links" aria-label="Main"><a href="/#why">Why</a><a href="/#try">Try it</a><a href="/#speed">Speed</a><a href="/#proof">Tested</a><a href="/progress/">Progress</a><a href="/contact/">Contact</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <nav aria-label="Breadcrumb"><a href="/">Blink</a> / MCP server</nav>
+        <h1>A macOS MCP server for Claude Desktop</h1>
+        <p>Blink exposes Mac controls to a Model Context Protocol (MCP) client over local standard input and output. Claude Desktop can read window text, find controls and switch tabs. The server needs no separate Anthropic API key.</p>
+        <a class="pill-btn" href="#connect">Connect Claude Desktop</a>
+      </div>
+      <aside class="sample" aria-label="First read-only request">
+        <div class="sample-top"><img src="/logo.svg" width="46" height="22" alt="">First read-only request</div>
+        <p class="feature">“Which apps are running?”</p>
+        <p class="detail">Ask Claude to use Blink’s apps tool. Compare the answer with your Dock before allowing it to act.</p>
+      </aside>
+    </div>
+    <section class="chapter" id="connect">
+      <h2>How do I connect it?</h2>
+      <div class="copy"><p>Install Claude Desktop and <a href="/#start">clone Blink</a>. You need macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. From the project directory run:</p><pre><code>npm install
+npm run setup</code></pre>
+<p>Choose to connect the Claude app. On a fresh setup, press Enter at the API key prompt to skip it. Quit and reopen Claude. Allow Claude under System Settings → Privacy &amp; Security → Accessibility when prompted. Try the read-only request above in a new chat.</p>
+<p>The client starts the local server. You don’t need a public URL or a separate running Blink voice session. Tasks you give Claude use your account limits. Commands you speak directly to Blink follow <a href="/macos-voice-commands/">different rules</a>.</p></div>
+    </section>
+    <section class="chapter">
+      <h2>What does setup write?</h2>
+      <div class="copy"><p>Setup adds a <code>blink</code> entry to <code>mcpServers</code> in <code>~/Library/Application Support/Claude/claude_desktop_config.json</code>. Back up that file before editing. If configuring manually, merge this example with your existing servers.</p><pre><code>{
+  "mcpServers": {
+    "blink": {
+      "command": "/absolute/path/to/node",
+      "args": [
+        "/absolute/path/to/blink/src/mcp.ts"
+      ]
+    }
+  }
+}</code></pre><p>Build the helper with <code>npm run build:native</code>. Replace both placeholders with the paths printed by these commands from the Blink directory.</p><pre><code>node -p "process.execPath"
+node -p "require('node:path').resolve('src/mcp.ts')"</code></pre></div>
+    </section>
+    <section class="chapter">
+      <h2>Which tools are available?</h2>
+      <div class="copy"><table><thead><tr><th scope="col">Use case</th><th scope="col">Tools</th></tr></thead>
+<tbody>
+<tr><th scope="row">Inspect a window</th><td><code>apps</code>, <code>snapshot</code>, <code>read_page</code>, <code>find_text</code></td></tr>
+<tr><th scope="row">Navigate and act</th><td><code>switch_tab</code>, <code>do</code>, <code>tile</code>, <code>chrome_profiles</code></td></tr>
+<tr><th scope="row">Work with pixels</th><td><code>look</code>, <code>click</code>, <code>drag</code>, <code>handwrite</code></td></tr>
+<tr><th scope="row">Draw and annotate</th><td><code>highlight</code>, <code>draw</code>, <code>canvas</code>, <code>canvas_hide</code></td></tr>
+<tr><th scope="row">Desktop and preferences</th><td><code>desktop</code>, <code>remember</code></td></tr>
+</tbody></table><p>Start with <code>snapshot</code> for labelled controls. Reserve <code>look</code> for a task that needs a window image. See the <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/agent.ts">tool definitions</a> and <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/mcp.ts">stdio server</a>. This version excludes the voice confirmation and parallel helper tools.</p></div>
+    </section>
+    <section class="chapter">
+      <h2>What access am I giving it?</h2>
+      <div class="copy"><p>Only connect a trusted client. Blink can read app content and operate the interface. A client can send text and screenshots to its model. Close sensitive windows before testing. The server leaves recognized confirmation steps to you. <a href="/progress/#v0-2-0">Some controls can be misidentified</a>, so supervise every action.</p>
+<p>If the tools are missing, check the two absolute paths, rebuild the native helper and fully restart the client. To disconnect, remove only the <code>blink</code> entry in the client configuration and restart it.</p></div>
+    </section>
+    <nav class="related" aria-label="More about Blink">
+      <h2>Keep exploring</h2>
+      <div><a href="/macos-voice-commands/">Voice commands</a><a href="/skydive-alternative/">Skydive alternative</a><a href="/benchmarks/">Benchmarks</a><a href="/low-cost-computer-use/">Low-cost computer use</a></div>
+    </nav>
+  </main>
+  <footer class="foot" id="footer">
+    <div class="foot-mark" role="group" aria-roledescription="carousel" aria-label="Blink eyes">
+      <div class="eye-track">
+        <canvas aria-hidden="true" width="1284" height="356"></canvas>
+        <button class="eye-center" type="button" aria-label="Play Blink effect" hidden></button>
+      </div>
+      <div class="eye-controls" hidden>
+        <small aria-hidden="true"></small>
+        <button type="button" aria-label="Previous eye" data-step="-1">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg>
+        </button>
+        <span aria-live="off" aria-atomic="true"></span>
+        <button type="button" aria-label="Next eye" data-step="1">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+        </button>
+        <button type="button" class="eye-auto" aria-label="Pause carousel">
+          <svg viewBox="0 0 36 36" width="36" height="36" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="18" cy="18" r="16" pathLength="1" stroke-width="2"/>
+            <path d="M15 13v10m6-10v10" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="foot-cols">
+      <p class="foot-name">Blink, presented by GroundUP</p>
+      <p class="foot-links"><a href="/macos-voice-commands/">Voice commands</a><a href="/low-cost-computer-use/">Low-cost computer use</a><a href="/mcp-server/">MCP server</a><a href="/skydive-alternative/">Skydive alternative</a><a href="/benchmarks/">Benchmarks</a><a href="/#start">Install</a><a href="/contact/">Contact</a></p>
+      <p class="foot-legal">MIT licence · 2026 · Island from <a href="https://cult-ui.com">cult-ui</a></p>
+      <a class="pill-btn pill-small" href="#top">Back to top</a>
+    </div>
+  </footer>
+</body>
+</html>
