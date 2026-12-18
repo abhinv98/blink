@@ -1,8 +1,8 @@
 // Settings → routing → engines. Reads the mode and models from ~/.blink/config.json (or the environment), keeps
 // v0.2.0 Claude setups working exactly as before, finds a local Ollama model when nothing is configured, and
 // owns one engine per provider (the Claude Agent SDK session, or a LoopAgent for everything else).
-import { PROVIDERS, PROVIDER_IDS, isLocalProvider } from "./providers/registry.ts";
-import { route, parseTarget, type Decision, type Fallback, type Mode, type RouteEnv, type RouterConfig, type Target, type Tier } from "./providers/router.ts";
+import { PROVIDERS, PROVIDER_IDS, isLocalProvider, isLocalTarget } from "./providers/registry.ts";
+import { route, parseTarget, type Decision, type Fallback, type Mode, type Origin, type RouteEnv, type RouterConfig, type Target, type Tier } from "./providers/router.ts";
 import { getProvider } from "./providers/index.ts";
 import { hasKey } from "./providers/keys.ts";
 import { available } from "./providers/health.ts";
@@ -17,14 +17,14 @@ import type { Focus } from "./focus.ts";
 export type Intelligence = { cfg: RouterConfig; source: "configured" | "legacy-claude" | "auto-local" | "none"; note?: string };
 
 const MODES = ["native", "local", "economy", "balanced", "performance", "custom"] as const;
-const target = (provider: ProviderId, model: string | undefined): Target | undefined => model ? { provider, model, local: isLocalProvider(provider) } : undefined;
-const list = (v?: string) => (v ?? "").split(",").map((x) => parseTarget(x.trim(), isLocalProvider, PROVIDER_IDS)).filter((x): x is Target => !!x);
+const target = (provider: ProviderId, model: string | undefined): Target | undefined => model ? { provider, model, local: isLocalTarget(provider, model) } : undefined;
+const list = (v?: string) => (v ?? "").split(",").map((x) => parseTarget(x.trim(), isLocalProvider, PROVIDER_IDS)).filter((x): x is Target => !!x).map((t) => ({ ...t, local: isLocalTarget(t.provider, t.model) }));
 
 // The installed local models Blink can use, best first for each tier: tool calling reported, not embedding-only.
 export async function localModels(provider: ProviderId = "ollama"): Promise<ModelInfo[]> {
   const p = getProvider(provider);
   if (!(await p.health()).ok) return [];
-  return (await p.listModels().catch(() => [])).filter((m) => eligible(m).ok);
+  return (await p.listModels().catch(() => [])).filter((m) => eligible(m).ok && m.local);
 }
 export function pickLocal(models: ModelInfo[]): Partial<Record<Tier, string>> {
   const bySize = [...models].sort((a, b) => (a.sizeBytes ?? 0) - (b.sizeBytes ?? 0));
@@ -111,9 +111,9 @@ export class Brains {
   get cfg() { return this.intel.cfg; }
   get enabled() { return this.cfg.mode !== "native"; }
 
-  env(exclude: Target[] = []): RouteEnv {
+  env(exclude: Target[] = [], origin: Origin = {}): RouteEnv {
     return {
-      exclude,
+      exclude, origin,
       available: (t) => {
         const def = PROVIDERS[t.provider];
         if (!def) return { ok: false, reason: "unknown provider" };
@@ -127,10 +127,11 @@ export class Brains {
   }
 
   // Vision falls back to text-only tools when no model that may see the screen is available.
-  decide(tier: Tier, exclude: Target[] = []): Decision & { note?: string } {
-    const d = route(tier, this.cfg, this.env(exclude));
+  // origin: what the task carries from earlier decisions (started locally, declined a paid model, approved one).
+  decide(tier: Tier, exclude: Target[] = [], origin: Origin = {}): Decision & { note?: string } {
+    const d = route(tier, this.cfg, this.env(exclude, origin));
     if (tier === "vision" && !d.candidates.length) {
-      const s = route("smart", this.cfg, this.env(exclude));
+      const s = route("smart", this.cfg, this.env(exclude, origin));
       if (s.candidates.length) return { ...s, note: "no model that may see the screen is available, so only text tools are used" };
     }
     return d;

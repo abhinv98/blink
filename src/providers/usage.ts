@@ -93,19 +93,33 @@ export type UsageEntry = {
 const LEDGER = () => path.join(process.env.BLINK_HOME ?? path.join(process.env.HOME ?? "", ".blink"), "usage.jsonl");
 let cache: UsageEntry[] | null = null;
 
+// Lines that don't parse (a crash mid-write, a hand edit) are skipped, never fatal.
+const valid = (e: unknown): e is UsageEntry => !!e && typeof e === "object" && typeof (e as UsageEntry).ts === "string" && typeof (e as UsageEntry).provider === "string";
 export function readLedger(): UsageEntry[] {
   if (cache) return cache;
   const f = LEDGER();
-  cache = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
+  cache = existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { const e = JSON.parse(l); return valid(e) ? [e] : []; } catch { return []; } }) : [];
   return cache!;
 }
+// One line per write with O_APPEND, so concurrent writers (Blink and the blink command) don't interleave lines.
 export function recordUsage(e: UsageEntry) {
-  if (process.env.BLINK_USAGE_LEDGER === "off") return;
+  if (process.env.BLINK_USAGE_LEDGER === "off") { readLedger().push(e); return; }
   const f = LEDGER();
   mkdirSync(path.dirname(f), { recursive: true });
-  appendFileSync(f, JSON.stringify(e) + "\n");
+  appendFileSync(f, JSON.stringify(e) + "\n", { mode: 0o600 });
   readLedger().push(e);
 }
+
+// Paid requests in flight hold a reservation for their worst-case cost until they finish, so two requests running
+// at once (parallel helpers, two commands) can't both pass the same remaining budget.
+let inFlight = 0;
+export function reserve(usd: number | null): () => void {
+  const amount = usd ?? 0;
+  inFlight += amount;
+  let released = false;
+  return () => { if (!released) { released = true; inFlight -= amount; } };
+}
+export const reserved = () => inFlight;
 export const resetLedgerCache = () => { cache = null; };
 
 export function spent(since: Date, entries = readLedger()): { usd: number; unknown: number } {
@@ -141,7 +155,9 @@ export function canSpend(o: { provider: ProviderId; model: string; local: boolea
   const next = o.estimate ?? 0;
   if (lim.taskUsd !== undefined && o.taskSoFar + next > lim.taskUsd) return { ok: false, reason: `this task would pass its $${lim.taskUsd} limit` };
   const at = o.at ?? new Date();
-  if (lim.dayUsd !== undefined && spent(startOfDay(at)).usd + o.taskSoFar + next > lim.dayUsd) return { ok: false, reason: `today's $${lim.dayUsd} limit is reached` };
-  if (lim.monthUsd !== undefined && spent(startOfMonth(at)).usd + o.taskSoFar + next > lim.monthUsd) return { ok: false, reason: `this month's $${lim.monthUsd} limit is reached` };
+  // taskSoFar is already in the ledger (each call is recorded when it finishes); in-flight reservations are not.
+  const pending = inFlight + next;
+  if (lim.dayUsd !== undefined && spent(startOfDay(at)).usd + pending > lim.dayUsd) return { ok: false, reason: `today's $${lim.dayUsd} limit is reached` };
+  if (lim.monthUsd !== undefined && spent(startOfMonth(at)).usd + pending > lim.monthUsd) return { ok: false, reason: `this month's $${lim.monthUsd} limit is reached` };
   return { ok: true };
 }

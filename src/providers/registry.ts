@@ -106,4 +106,13 @@ export function isLoopback(url: string): boolean {
     return h === "localhost" || h === "::1" || /^127\.\d+\.\d+\.\d+$/.test(h);
   } catch { return false; }
 }
-export const isLocalProvider = (p: ProviderId) => p === "ollama" || p === "lmstudio" || p === "custom" ? isLoopback(PROVIDERS[p].baseUrl()) : false;
+// A custom server on this Mac may be a proxy to a cloud model (LiteLLM and the like), so it counts as local only when
+// you say the model runs here (BLINK_CUSTOM_LOCAL=1).
+export const isLocalProvider = (p: ProviderId) =>
+  p === "ollama" || p === "lmstudio" ? isLoopback(PROVIDERS[p].baseUrl())
+  : p === "custom" ? isLoopback(PROVIDERS[p].baseUrl()) && process.env.BLINK_CUSTOM_LOCAL === "1" : false;
+
+// Ollama cloud models ("gpt-oss:120b-cloud", "gemma4:cloud") are reached through the local server but run on
+// ollama.com (https://docs.ollama.com/cloud). Their names say so; /api/show's remote_host confirms it at run time.
+export const isCloudModelName = (p: ProviderId, model: string) => p === "ollama" && /(^|[:\-])cloud$/i.test(model.trim());
+export const isLocalTarget = (p: ProviderId, model: string) => isLocalProvider(p) && !isCloudModelName(p, model);

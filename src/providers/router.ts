@@ -27,12 +27,20 @@ export type RouterConfig = {
 };
 
 export type Check = (t: Target) => { ok: boolean; reason?: string };
+// What a task carries from one routing decision to the next, so an escalation can't forget how it started.
+export type Origin = {
+  startedLocal?: boolean; // the task's first model ran on this Mac (or the user approved leaving it)
+  declined?: boolean; // the user said no to (or didn't answer) a paid fallback: no more cloud for this task
+  approvedPaid?: ReadonlySet<string>; // provider:model the user approved for this task
+};
+export const targetKey = (t: Target) => `${t.provider}:${t.model}`;
 export type RouteEnv = {
   available: Check; // configured, key present, circuit breaker closed
   budget: Check; // spending limits
   memory: Check; // a local model fits in free memory
   toolsVerified?: (t: Target) => boolean;
   exclude?: Target[]; // already tried for this request
+  origin?: Origin;
 };
 
 export type Candidate = Target & { tier: Tier; upgrade: boolean };
@@ -63,20 +71,25 @@ function ordered(tier: Tier, c: RouterConfig, env: RouteEnv): (Target | undefine
 export function route(tier: Tier, c: RouterConfig, env: RouteEnv): Decision {
   const skipped: Decision["skipped"] = [];
   const candidates: Candidate[] = [];
-  // A request that starts on a local model is a local request: moving it to a paid one is an upgrade.
+  // A request that starts on a local model is a local request for its whole life: every paid model after that is an
+  // upgrade, in this decision and in every later one (a stronger tier, a vision retry, a provider failure).
   // One that starts on a paid model (Balanced reasoning, Performance, Custom) was paid from the start.
-  let sawLocal = false, sawPaid = false;
+  const o = env.origin ?? {};
+  let sawLocal = o.startedLocal === true, sawPaid = o.startedLocal === false;
   for (const t of ordered(tier, c, env)) {
     if (!t || candidates.some((x) => same(x, t)) || skipped.some((x) => same(x.target, t))) continue;
     if (env.exclude?.some((x) => same(x, t))) { if (t.local) sawLocal = true; else sawPaid = true; continue; }
     const why = (reason: string) => { skipped.push({ target: t, reason }); if (t.local) sawLocal = true; };
     if (c.mode === "local" && !t.local) { why("Local Only mode"); continue; }
-    if (!t.local && sawLocal && c.fallback === "never") { why("cloud fallback is off"); continue; }
+    if (c.mode === "native") { why("native commands only"); continue; }
+    const leavesMac = !t.local && (o.startedLocal === true || (o.startedLocal === undefined && sawLocal && !sawPaid));
+    if (leavesMac && o.declined) { why("you declined a paid model for this task"); continue; }
+    if (leavesMac && c.fallback === "never") { why("cloud fallback is off"); continue; }
     if (tier === "vision" && !t.local && !c.cloudScreenshots) { why("screenshots stay on this Mac (privacy setting)"); continue; }
     const a = env.available(t); if (!a.ok) { why(a.reason ?? "unavailable"); continue; }
     if (t.local) { const m = env.memory(t); if (!m.ok) { why(m.reason ?? "not enough memory"); continue; } }
     else { const b = env.budget(t); if (!b.ok) { why(b.reason ?? "over budget"); continue; } }
-    candidates.push({ ...t, tier, upgrade: !t.local && sawLocal && !sawPaid });
+    candidates.push({ ...t, tier, upgrade: leavesMac && !o.approvedPaid?.has(targetKey(t)) });
     if (t.local) sawLocal = true; else sawPaid = true;
   }
   const decision: Decision = { tier, level: levelOf(tier), candidates, skipped };

@@ -10,6 +10,7 @@ export type Capabilities = {
   vision: boolean | "unknown";
   thinking?: boolean;
   embeddingOnly?: boolean;
+  remote?: boolean; // served elsewhere even though a local server answers (Ollama cloud models)
   contextTokens?: number;
   toolsVerified?: boolean; // a live probe returned a valid tool call
 };
@@ -57,6 +58,8 @@ export type ChatRequest = {
   reasoning?: "off" | "low" | "medium" | "high";
   onText?: (delta: string) => void;
   onFirstToken?: (ms: number) => void;
+  requireLocal?: boolean; // the caller counted on this model running on this Mac: refuse one that doesn't
+  format?: Record<string, unknown>; // a JSON schema the reply must follow (structured output), where supported
 };
 
 export type ChatResult = {

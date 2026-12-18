@@ -3,11 +3,12 @@
 // tool call can never be executed.
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { PROVIDERS, isLoopback } from "./registry.ts";
+import { PROVIDERS, isLoopback, isCloudModelName } from "./registry.ts";
 import { exchange, getJson, ProviderError, type ChatMessage, type ChatRequest, type ChatResult, type Health, type ModelInfo, type Provider, type ToolCall, type InvalidToolCall } from "./types.ts";
 import { ollamaCapabilities } from "./capabilities.ts";
 
-type Show = { capabilities?: string[]; model_info?: Record<string, unknown>; details?: { parameter_size?: string; quantization_level?: string; family?: string } };
+type Show = { capabilities?: string[]; model_info?: Record<string, unknown>; details?: { parameter_size?: string; quantization_level?: string; family?: string }; remote_host?: string; remote_model?: string };
+const remote = (name: string, s: Show) => !!(s.remote_host || s.remote_model) || isCloudModelName("ollama", name);
 type Tag = { name: string; model: string; size: number; details?: { parameter_size?: string; quantization_level?: string } };
 
 export function ollamaInstalled(): { cli?: string; app?: string } {
@@ -53,7 +54,7 @@ export class OllamaProvider implements Provider {
     return Promise.all((tags.models ?? []).map(async (t): Promise<ModelInfo> => {
       const s = await this.show(t.name, signal).catch(() => ({} as Show));
       return {
-        provider: "ollama", id: t.name, local: this.local, capabilities: ollamaCapabilities(s), sizeBytes: t.size,
+        provider: "ollama", id: t.name, local: this.local && !remote(t.name, s), capabilities: { ...ollamaCapabilities(s), remote: remote(t.name, s) || undefined }, sizeBytes: t.size,
         parameters: t.details?.parameter_size ?? s.details?.parameter_size, quantization: t.details?.quantization_level ?? s.details?.quantization_level,
         loaded: loaded.has(t.name),
       };
@@ -76,10 +77,12 @@ export class OllamaProvider implements Provider {
 
   async chat(req: ChatRequest): Promise<ChatResult> {
     const t0 = performance.now();
-    const caps = ollamaCapabilities(await this.show(req.model, req.signal).catch((err) => {
+    const show = await this.show(req.model, req.signal).catch((err) => {
       if (err instanceof ProviderError && err.kind === "not_found") throw new ProviderError("not_found", `Ollama has no model "${req.model}". Install it with: ollama pull ${req.model}`, 404);
       throw err;
-    }));
+    });
+    if (req.requireLocal && remote(req.model, show)) throw new ProviderError("bad_request", `${req.model} is an Ollama cloud model: it runs on ollama.com, not on this Mac. Local Only can't use it.`);
+    const caps = ollamaCapabilities(show);
     if (caps.embeddingOnly) throw new ProviderError("bad_request", `${req.model} is an embedding model and can't run commands. Choose a chat model with tool support.`);
     if (req.tools?.length && caps.tools !== true) throw new ProviderError("bad_request", `${req.model} doesn't support tool calling, which Blink needs to act. Choose another model (blink models ollama).`);
     const body: Record<string, unknown> = {
@@ -89,6 +92,7 @@ export class OllamaProvider implements Provider {
     if (req.tools?.length) body.tools = req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
     // Thinking costs seconds on a small Mac; only on when asked for and only for models that have it.
     if (caps.thinking) body.think = req.reasoning !== undefined && req.reasoning !== "off";
+    if (req.format) body.format = req.format; // structured output: https://docs.ollama.com/capabilities/structured-outputs
     const ex = await exchange(`${this.base}/api/chat`, { method: "POST", body: JSON.stringify(body), signal: req.signal, timeoutMs: req.timeoutMs ?? 120000, idleMs: 60000 });
     let text = "", reasoning = "", ttftMs: number | undefined, finishReason: string | undefined;
     const toolCalls: ToolCall[] = [], invalid: InvalidToolCall[] = [];

@@ -134,9 +134,14 @@ final class Listener {
 
     var full: String { [committed, lastText].filter { !$0.isEmpty }.joined(separator: " ") }
 
+    var onDeviceOnly = false // Local Only: never Apple's server recognition
     func start(completion: @escaping (String?) -> Void) {
         SFSpeechRecognizer.requestAuthorization { status in
             guard status == .authorized else { completion("speech recognition not authorized (\(status.rawValue))"); return }
+            if self.onDeviceOnly && self.recognizer?.supportsOnDeviceRecognition != true {
+                completion("on-device speech recognition isn't available for \(self.recognizer?.locale.identifier ?? "this language"), and Local Only won't send audio to Apple. Use \"any language\" speech (whisper.cpp) in setup, or type")
+                return
+            }
             AVCaptureDevice.requestAccess(for: .audio) { granted in
                 guard granted else { completion("microphone not authorized"); return }
                 DispatchQueue.main.async {
@@ -1345,7 +1350,57 @@ func handle(_ msg: [String: Any]) {
     case "tile":
         let apps = (msg["apps"] as? [String] ?? []).compactMap { runningApp($0) }
         guard apps.count >= 2 else { reply(error: "both apps must be running") ; return }
-        if let e = tile(apps) { reply(error: e) } else { reply() }
+        if let e = tile(apps) { reply(error: e); return }
+        // Read the frames back, so Blink can check the windows really moved (some windows refuse a size).
+        usleep(150_000)
+        let screen = NSScreen.main?.visibleFrame ?? .zero, full = NSScreen.main?.frame ?? .zero
+        let width = (screen.width / CGFloat(apps.count)).rounded(.down), top = full.maxY - screen.maxY
+        let frames: [[String: Any]] = apps.enumerated().map { i, app in
+            let el = prepared(app)
+            let w = axElement(el, kAXFocusedWindowAttribute) ?? axElement(el, kAXMainWindowAttribute)
+            let f = w.flatMap { axFrame($0) } ?? .zero
+            return ["app": app.localizedName ?? "", "x": f.minX, "y": f.minY, "w": f.width, "h": f.height,
+                    "wantX": screen.minX + CGFloat(i) * width, "wantY": top, "wantW": width]
+        }
+        reply(["frames": frames])
+    case "front_window":
+        // A cheap look at what's in front, for checking an action's outcome: app, window title and, for a browser,
+        // the page address. No page text.
+        guard let a = NSWorkspace.shared.frontmostApplication else { reply(error: "no app in front"); return }
+        let el = prepared(a)
+        let w = axElement(el, kAXFocusedWindowAttribute) ?? axElement(el, kAXMainWindowAttribute)
+        var url = ""
+        if let w {
+            if let d = axString(w, "AXDocument"), !d.isEmpty { url = d }
+            var queue: [(AXUIElement, Int)] = [(w, 0)], seen = 0
+            while url.isEmpty, !queue.isEmpty, seen < 400 {
+                let (node, depth) = queue.removeFirst(); seen += 1
+                if axString(node, kAXRoleAttribute) == "AXWebArea" {
+                    if let u = axAttr(node, "AXURL") { url = (u as? URL)?.absoluteString ?? "\(u)" }
+                    break
+                }
+                if depth < 8, let kids = axAttr(node, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: kids.map { ($0, depth + 1) }) }
+            }
+        }
+        reply(["app": a.localizedName ?? "", "title": w.flatMap { axString($0, kAXTitleAttribute) } ?? "", "url": url, "trusted": AXIsProcessTrusted()])
+    case "volume":
+        // System output volume, 0-100. set: a level; change: a step up or down; mute: true or false.
+        DispatchQueue.main.async {
+            func run(_ src: String) -> String? {
+                var err: NSDictionary?
+                let out = NSAppleScript(source: src)?.executeAndReturnError(&err)
+                return err == nil ? (out?.stringValue ?? "") : nil
+            }
+            guard let now = run("output volume of (get volume settings)").flatMap({ Int($0) }) else { reply(error: "can't read the volume"); return }
+            if let mute = msg["mute"] as? Bool { _ = run("set volume output muted \(mute)") }
+            var level = now
+            if let set = msg["set"] as? Int { level = set } else if let change = msg["change"] as? Int { level = now + change }
+            level = max(0, min(100, level))
+            if level != now { _ = run("set volume output volume \(level)") }
+            let after = run("output volume of (get volume settings)").flatMap { Int($0) } ?? -1
+            let muted = run("output muted of (get volume settings)") == "true"
+            reply(["before": now, "volume": after, "muted": muted])
+        }
     case "hud":
         DispatchQueue.main.async { overlay.setHud(msg["text"] as? String ?? "", state: msg["state"] as? String ?? "") }
         reply()
@@ -1356,6 +1411,7 @@ func handle(_ msg: [String: Any]) {
     case "listen":
         if msg["on"] as? Bool == false { DispatchQueue.main.async { listener?.stop() }; reply(); return }
         let l = Listener(locale: msg["locale"] as? String ?? "en-US", silenceMs: msg["silenceMs"] as? Int ?? 550, mode: msg["mode"] as? String ?? "ptt")
+        l.onDeviceOnly = msg["onDeviceOnly"] as? Bool ?? false
         listener = l
         l.start { err in if let err { reply(error: err) } else { reply() } }
     case "quit":
