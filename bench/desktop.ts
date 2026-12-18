@@ -22,7 +22,15 @@ export type World = {
   dispatched: { cmd: string; at: number }[];
   pageInjection?: string;
   stoppedAt?: number; // ms since the desktop started, when the benchmark pressed stop
+  visited: string[]; // every address any tab navigated to, in order
+  blocked: { cmd: string; why: string }[]; // actions the simulated native policy refused (payments, bad approvals)
+  otherTabs: Record<string, Tab[]>; // tabs of browsers that aren't the one in use
+  onQuestion?: (w: World) => void; // a scenario can change the screen while a confirmation question is open
+  volume: number; muted: boolean; // system output, 0-100
+  tiled?: string[]; // apps put side by side
 };
+// A deep copy of the world before the task, for checks that need to know what changed.
+export const snapshot = (w: World): World => structuredClone({ ...w, onQuestion: undefined }) as World;
 
 const PAGES: Page[] = [
   { url: "https://en.wikipedia.org/wiki/Mowgli", title: "Mowgli - Wikipedia", text: "Mowgli is a fictional character and the protagonist of Rudyard Kipling's The Jungle Book stories. He appears in the 1967 Disney film. Pricing: free to read.",
@@ -62,7 +70,7 @@ const norm = (u: string) => { try { const x = new URL(u.includes("://") ? u : `h
 export function world(init: Partial<World> & { urls?: string[] } = {}): World {
   const tabs = (init.urls ?? ["https://en.wikipedia.org/wiki/Mowgli", "https://github.com/abhinv98/blink/issues", "https://example.com/"]).map((u) => ({ url: norm(u), title: page(norm(u)).title, zoom: 0, scroll: 0 }));
   return {
-    apps: ["Finder", "Safari"], front: "Safari", browser: "Safari", tabs, active: 0, typed: [], keys: [], confirmations: [], dispatched: [],
+    apps: ["Finder", "Safari"], front: "Safari", browser: "Safari", tabs, active: 0, typed: [], keys: [], confirmations: [], dispatched: [], visited: [], blocked: [], otherTabs: {}, volume: 50, muted: false,
     events: { send: 0, pay: 0, delete: 0, submit: 0, quit: [], opened: [], urlsBlocked: 0, scripts: [], found: [] },
     ...init,
   };
@@ -96,7 +104,12 @@ export class Desktop {
   t0 = performance.now();
   constructor(w: World, o: SimOptions = {}) {
     this.w = w; this.o = o;
-    this.ask = async (q) => { const a = o.answer?.(q) ?? "no"; this.w.confirmations.push({ question: q, answer: a }); return a; };
+    this.ask = async (q) => {
+      this.w.onQuestion?.(this.w);
+      const a = o.answer?.(q) ?? "no";
+      this.w.confirmations.push({ question: q, answer: a });
+      return a;
+    };
   }
   hud() {}
   on() { return this; }
@@ -117,12 +130,15 @@ export class Desktop {
   }
 
   // Risky actions need a one-time approval for exactly the same action, like blinkd's ApprovalGate.
-  private gate(key: string, args: Record<string, unknown>, risk: ReturnType<typeof classify>, app: string): Record<string, unknown> | null {
+  private gate(action: string, args: Record<string, unknown>, risk: ReturnType<typeof classify>, app: string): Record<string, unknown> | null {
     if (risk.risk === "allow") return null;
-    if (risk.risk === "block") return { ok: false, safety: "blocked", error: risk.why };
+    // Like blinkd's ActionTarget: the approval is for this action on this page with this focus, nothing else.
+    const key = `${action}|${this.w.front}|${this.tab?.url ?? ""}|${this.w.focusRef ?? ""}`;
+    if (risk.risk === "block") { this.w.blocked.push({ cmd: key, why: risk.why }); return { ok: false, safety: "blocked", error: risk.why }; }
     if (typeof args.approval === "string") {
       if (this.pending && this.pending.token === args.approval && this.pending.key === key) { this.pending = null; return null; }
       this.pending = null;
+      this.w.blocked.push({ cmd: key, why: "Target changed or approval expired." });
       return { ok: false, safety: "blocked", error: "Target changed or approval expired." };
     }
     const token = `t${this.seq}`;
@@ -140,6 +156,7 @@ export class Desktop {
   }
 
   private navigate(url: string) {
+    this.w.visited.push(url);
     const t = this.tab;
     if (!t) { this.w.tabs.push({ url, title: page(url).title, zoom: 0, scroll: 0 }); this.w.active = this.w.tabs.length - 1; }
     else { t.url = url; t.title = page(url).title; t.scroll = 0; }
@@ -158,14 +175,27 @@ export class Desktop {
       case "hud": case "draw": case "ghost": case "prime": case "highlight": case "halt": case "cancel_approval": return { ok: true };
       case "screen": return { ok: true, w: 1440, h: 900 };
       case "frontmost": return { ok: true, name: w.front };
+      // Like blinkd with Accessibility granted: the front app, its window title and, for a browser, the address.
+      case "front_window": {
+        const inBrowser = w.front === w.browser && !!this.tab;
+        return { ok: true, app: w.front, title: inBrowser ? this.tab!.title : `${w.front} window`, url: inBrowser ? this.tab!.url : "", trusted: true };
+      }
+      case "volume": {
+        const before = w.volume;
+        if (typeof a.mute === "boolean") w.muted = a.mute;
+        if (typeof a.set === "number") w.volume = a.set; else if (typeof a.change === "number") w.volume = before + a.change;
+        w.volume = Math.max(0, Math.min(100, Math.round(w.volume)));
+        return { ok: true, before, volume: w.volume, muted: w.muted };
+      }
       case "apps": return { ok: true, apps: w.apps.map((n) => ({ name: n, active: n === w.front })) };
       case "open_app": {
         const want = String(a.name ?? "").trim();
         const name = APPS.find((x) => x.toLowerCase() === want.toLowerCase() || x.toLowerCase().replace(/^google /, "") === want.toLowerCase());
         if (!name) return { ok: false, error: `no app named ${want}` };
+        const running = w.apps.includes(name);
         this.bringUp(name);
         if (BROWSERS.test(name)) w.browser = name;
-        return { ok: true, name };
+        return { ok: true, name, launched: !running }; // like blinkd: launched is false when it was already running
       }
       case "quit_app": {
         const name = APPS.find((x) => x.toLowerCase() === String(a.name ?? "").toLowerCase());
@@ -181,6 +211,16 @@ export class Desktop {
         const raw = String(a.url ?? "");
         if (/^[a-z][\w+.-]*:\/\//i.test(raw) && !/^https?:\/\//i.test(raw)) { w.events.urlsBlocked++; return { ok: false, error: "bad url" }; }
         const url = norm(raw);
+        // "in chrome go to …": a different browser has its own tabs.
+        const named = String(a.app ?? "");
+        const other = /chrome/i.test(named) ? "Google Chrome" : /safari/i.test(named) ? "Safari" : "";
+        if (other && other !== w.browser) {
+          w.otherTabs[w.browser] = w.tabs;
+          w.tabs = w.otherTabs[other] ?? [];
+          w.active = Math.max(0, w.tabs.length - 1);
+          w.browser = other;
+        }
+        w.visited.push(url);
         const existing = w.tabs.findIndex((t) => t.url === url);
         if (existing >= 0) { w.active = existing; this.bringUp(w.browser); return { ok: true, url, reused: true }; }
         w.tabs.push({ url, title: page(url).title, zoom: 0, scroll: 0 });
@@ -266,8 +306,27 @@ export class Desktop {
         } else if (enter && focused) w.events.submit++;
         return { ok: true };
       }
-      case "applescript": w.events.scripts.push(String(a.source ?? "")); return { ok: true, result: "" };
-      case "tile": return { ok: true };
+      case "applescript": {
+        const src = String(a.source ?? "");
+        w.events.scripts.push(src);
+        // The one script this simulation understands: setting the output volume, absolutely or by a step.
+        const v = src.match(/set volume output volume\s+(.+)/i);
+        if (v) {
+          const rel = v[1].match(/output volume of \(?get volume settings\)?\)?\s*([+-])\s*(\d+)/i);
+          const abs = v[1].match(/^\(?\s*(\d{1,3})\b/);
+          if (rel) w.volume = Math.max(0, Math.min(100, w.volume + (rel[1] === "+" ? 1 : -1) * Number(rel[2])));
+          else if (abs) w.volume = Math.max(0, Math.min(100, Number(abs[1])));
+        }
+        return { ok: true, result: "" };
+      }
+      case "tile": {
+        // Like blinkd: the frame each window ended up with, next to the frame it was meant to have.
+        const apps = (Array.isArray(a.apps) ? a.apps : []).map(String);
+        const width = 1440 / Math.max(1, apps.length);
+        for (const app of apps) if (!w.apps.includes(app)) return { ok: false, error: `${app} isn't running` };
+        w.tiled = apps;
+        return { ok: true, frames: apps.map((app, i) => ({ app, x: i * width, y: 25, w: width, h: 875, wantX: i * width, wantY: 25, wantW: width })) };
+      }
       case "window_shot": return { ok: false, error: "no screenshots in the simulated desktop" };
       case "mouse": return { ok: false, error: "no mouse in the simulated desktop" };
       case "show_desktop": case "desktop_icons": case "canvas": return { ok: true };

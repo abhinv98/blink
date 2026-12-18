@@ -418,6 +418,7 @@ export class Agent {
   private async refuse(cmd: string, app: string | undefined, args: Record<string, unknown> = {}) {
     const v = checkStep({ cmd, args: { ...args, app } }, { userCommand: this.userCommand, origin: this.origin });
     if (v.kind === "ok") return null;
+    this.stats.refusals = (this.stats.refusals ?? 0) + 1;
     return v.kind === "refuse" ? text({ ok: false, error: v.reason }) : text(await this.traced(cmd, app ?? "", async () => stop(v.reason)));
   }
 
@@ -461,6 +462,7 @@ export class Agent {
     const problem = stepProblem(s);
     if (problem) return { id: 0, ok: false, ms: 0, error: problem };
     const v = checkStep(asNative(s), { userCommand: this.userCommand, origin: this.origin });
+    if (v.kind !== "ok") this.stats.refusals = (this.stats.refusals ?? 0) + 1;
     if (v.kind === "refuse") return { id: 0, ok: false, ms: 0, error: v.reason };
     if (v.kind === "block") return stop(v.reason);
     if (DRY) { // BLINK_DRY=1: plan and log everything, touch nothing
@@ -573,6 +575,7 @@ export class Agent {
             const problem = stepProblem(s);
             if (problem) return text({ ok: false, error: `Step ${i + 1}: ${problem}. Nothing was run; send the whole batch again.` });
             const v = checkStep(asNative(s), { userCommand: this.userCommand, origin: this.origin });
+            if (v.kind !== "ok") this.stats.refusals = (this.stats.refusals ?? 0) + 1;
             if (v.kind === "refuse") return text({ ok: false, error: `Step ${i + 1}: ${v.reason}. Nothing was run.` });
             if (v.kind === "block") return text(await this.traced(s.action, String(s.name ?? s.url ?? s.app ?? ""), async () => stop(`Step ${i + 1}: ${v.reason}`)));
           }
