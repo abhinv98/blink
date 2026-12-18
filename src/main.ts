@@ -83,7 +83,7 @@ function ask(question: string, options?: string[]): Promise<string> {
   if (pendingConfirm) return Promise.resolve("no, another question is pending");
   return new Promise((resolve) => {
     native.hud([question, ...(options ?? [])].join("\u001f"), "confirm"); // the island shows the options as chips
-    console.log(`? ${question}  ${dim("(answer by voice or type yes / no)")}`);
+    console.log(`? ${question}${options?.length ? `  ${options.map((o, i) => `${i + 1}. ${o}`).join("  ")}` : ""}  ${dim(options?.length ? "(say or type the number or name; yes takes 1)" : "(answer by voice or type yes / no)")}`);
     const timer = setTimeout(() => { pendingConfirm = null; resolve("no answer within 60 s: do not proceed"); }, 60000);
     pendingConfirm = (answer: string) => { clearTimeout(timer); pendingConfirm = null; console.log(dim(`   answer: ${answer}`)); resolve(answer); };
   });
@@ -298,7 +298,7 @@ async function run(h: Heard, task: Task) {
       native.hud(pr.message, pr.ok ? "done" : "error");
       writeAudit({ ...base, path: "fast", ok: pr.ok, result: pr.message, steps: pr.run?.steps ?? [], outcome: pr.run?.outcome, task: taskRecord(task),
         t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
-      console.log(`${pr.ok ? "⚡" : "✕"} ${pr.message}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
+      console.log(`${pr.ok ? "⚡" : "✕"} ${h.text}  →  ${pr.message}  ${dim(`${Math.round(performance.now() - p0)}ms`)}`);
       return;
     }
   }

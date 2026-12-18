@@ -157,7 +157,8 @@ export class LoopAgent extends Agent {
     const local = this.modelLocal(this.model);
     Object.assign(st, { provider: this.llm.id, model: this.model, local, invalidToolCalls: 0, retries: 0, tokens: { input: 0, output: 0 } });
     const caps = await this.capabilities(this.model);
-    const tools = this.offered(caps, smart, vision);
+    // A small model asked a question ("which tabs did you close?") can look, not act: it gets read-only tools.
+    const tools = this.offered(caps, smart, vision).filter((t) => !(this.lite(caps) && isQuestion(command)) || t.annotations?.readOnlyHint || ["read_page", "find_text", "apps"].includes(t.name));
     const lite = this.lite(caps);
     this.currentApp = ctx.currentApp;
     const byName = new Map(tools.map((x) => [x.name, x]));

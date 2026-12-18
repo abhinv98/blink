@@ -7,12 +7,14 @@ import type { Native } from "./native.ts";
 import type { Task } from "./task.ts";
 
 export const PROFILE_LIST = /^(?:(?:ok|okay|so)[, ]+)?(?:(?:can|could) you )?(?:please )?(?:(?:what|which) (?:are )?(?:the |my )?(?:chrome )?profiles|(?:list|show(?: me)?|tell me)\b.{0,25}\bprofiles?\b(?!.*\b(?:open|launch|switch)\b))/i;
-const OPEN = /\b(open|launch|start|switch to|use|select|pick|choose|go to)\b/i;
+// Opening has to be what the command starts with: "close the tabs that are open in my ecultify profile" is about tabs.
+const OPEN = /^(?:(?:ok|okay|so|now|yes|no|hey blink|blink)[, ]+)*(?:(?:can|could|would) you |please |just |i want to |i'd like to )*(?:open|launch|start|switch to|use|select|pick|choose|go to)\b/i;
+const NOT_OPENING = /\b(close|quit|shut|delete|remove|tabs?|bookmark|history|download)\b/i;
 const NTH = /^(?:(?:ok|okay|so|now)[, ]+)?(?:(?:can|could) you )?(?:please )?(?:open|select|pick|choose|use)?\s*(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th)?)\s*(?:one|profile)?$/i;
 
 let listedAt = 0;
 // Is this a profile command? "open the fifth one" counts only shortly after Blink listed the profiles.
-export const isProfileCommand = (said: string) => PROFILE_LIST.test(said) || (OPEN.test(said) && /\bprofiles?\b/i.test(said)) || (NTH.test(said.trim()) && Date.now() - listedAt < 180_000);
+export const isProfileCommand = (said: string) => PROFILE_LIST.test(said) || (OPEN.test(said.trim()) && /\bprofiles?\b/i.test(said) && !NOT_OPENING.test(said)) || (NTH.test(said.trim()) && Date.now() - listedAt < 180_000);
 
 export type ProfileResult = { ok: boolean; message: string; run?: FastRun };
 export async function profileCommand(said: string, o: { native: Pick<Native, "call">; ask: (q: string, options?: string[]) => Promise<string>; task: Task; focus: { ensure(): Promise<{ ok: boolean }> }; dry?: boolean }): Promise<ProfileResult | null> {
@@ -30,8 +32,14 @@ export async function profileCommand(said: string, o: { native: Pick<Native, "ca
     if (o.task.cancelled || /^(no\b|no answer|stop|cancel|never ?mind)/i.test(answer.trim())) return undefined;
     const n = ordinal(answer);
     if (n) return n === -1 ? shown.at(-1) : shown[n - 1];
+    // A word only one option has ("databank", "98abrai"): that one.
+    const words = answer.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !["gmail", "yes", "that", "this", "with", "the", "one", "profile"].includes(w));
+    const only = shown.filter((p) => words.some((w) => `${p.name} ${p.email}`.toLowerCase().includes(w)));
+    if (only.length === 1) return only[0];
     const m = rank(answer, shown, (p) => `${p.name} ${p.email}`)[0];
-    return m && m.score >= 0.5 ? m.item : undefined;
+    if (m && m.score >= 0.5) return m.item;
+    // "Yes" (or "yes, that one") takes the first option, which is the closest.
+    return /^(yes|yeah|yep|sure|ok|okay|that one|this one)\b/i.test(answer.trim()) ? shown[0] : undefined;
   };
   let pick: ChromeProfile | undefined;
   const n = ordinal(said);

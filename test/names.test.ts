@@ -45,3 +45,21 @@ test("a one-argument call written as text runs, but only on a target the user na
   assert.equal(rec("open spotify", "open_app Messages"), null, "an app nobody named");
   assert.equal(rec("type hello", 'type_text "hello"'), null, "typing is never recovered");
 });
+
+test("from the second session: closing tabs isn't a profile command; close all tabs is instant and asks first", async () => {
+  const { isProfileCommand } = await import("../src/profiles.ts");
+  assert.equal(isProfileCommand("No can you close all the current tabs that are open in the ecultify chrome profile"), false);
+  assert.equal(isProfileCommand("can you open the ecultify profile"), true);
+  assert.equal(isProfileCommand("open profile 5"), true);
+  assert.deepEqual(fastPlan("close all the tabs")?.steps, [{ cmd: "key", args: { combo: "cmd+shift+w" } }]);
+  assert.deepEqual(fastPlan("can you close all the current tabs")?.steps, [{ cmd: "key", args: { combo: "cmd+shift+w" } }]);
+  assert.equal(fastPlan("Can you close close all the tabs"), null, "a garbled command still goes to a model");
+  const { checkStep } = await import("../src/policy.ts");
+  assert.equal(checkStep({ cmd: "key", args: { combo: "cmd+shift+w" } }, { userCommand: "close all the tabs", origin: "user" }).kind, "ok", "the native check asks before the window closes");
+});
+
+test("intent mode doesn't search the web unless asked to", async () => {
+  const { ground } = await import("../src/intent.ts");
+  assert.equal(ground("Scanner of the number of pro apps in chrome", [{ action: "web_search", value: "number of pro apps in chrome" }]).ok, false);
+  assert.equal(ground("search for pro apps in chrome", [{ action: "web_search", value: "pro apps in chrome" }]).ok, true);
+});

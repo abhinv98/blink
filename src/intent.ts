@@ -107,6 +107,7 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
       }
       case "web_search": {
         if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        if (!/\b(search|look up|google|find out|look for|search for)\b/i.test(said)) return { ok: false, reason: "a web search wasn't asked for", handOff: true };
         const q = v.replace(/^(?:search(?: the web| online| google)?(?: for)?|look up|google)\s+/i, "").trim() || v;
         out.push({ cmd: "open_url", args: { url: `https://www.google.com/search?q=${encodeURIComponent(q)}` } });
         break;

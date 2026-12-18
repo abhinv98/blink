@@ -102,6 +102,9 @@ export function fastPlan(raw: string): Plan | null {
   if (press && SECOND_ACTION.test(press[1])) return null;
   if (press) return { label: `Press “${press[1]}” ${press[2]}`, steps: [{ cmd: "press_text", args: { query: press[1] } }] };
 
+  // "close all the tabs": the front browser window, all its tabs. Closing asks for your yes (the native check).
+  if (/^(?:(?:can|could) you |please |just )*(?:close|shut)(?: down)? (?:all|every)(?: of)?(?: the| my)?(?: (?:current|open|opened))? tabs?(?: (?:that are |which are )?(?:open|opened|in (?:this|the|my) (?:window|browser|chrome)))*$/.test(t))
+    return { label: "Close all tabs in this window", steps: [{ cmd: "key", args: { combo: "cmd+shift+w" } }] };
   // "go to the twitch tab": switch to an open tab instead of opening anything
   let m = t.match(/^(?:go back to|back to|return to|go to|switch to|switch back to|open|show)(?: the| my)? (.+?) tab$/);
   // "open a fresh tab" / "open up a blank tab" ask for a new tab, not one whose title has "fresh" in it: a model's call.
