@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkedCall } from "./safety.ts";
+import { envWithout } from "./providers/keys.ts";
 import path from "node:path";
 
 export type Reply = { id: number; ok: boolean; ms: number; error?: string; safety?: "approved" | "blocked"; waitMs?: number; uncertain?: boolean; [key: string]: unknown };
@@ -23,7 +24,7 @@ export class Native extends EventEmitter {
 
   constructor() {
     super();
-    this.proc = spawn(BIN, [], { stdio: ["pipe", "pipe", "inherit"] });
+    this.proc = spawn(BIN, [], { stdio: ["pipe", "pipe", "inherit"], env: envWithout() }); // blinkd needs no API key
     this.ready = new Promise((resolve) => this.once("ready", resolve));
     this.proc.on("exit", (code) => this.emit("exit", code));
     const lines = createInterface({ input: this.proc.stdout! });

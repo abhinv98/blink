@@ -1,5 +1,6 @@
 // "Any language" speech: whisper.cpp's server, kept running with a multilingual model loaded, detects the language of
 // each push-to-talk recording and transcribes it on the Mac. Nothing leaves the machine.
+import { envWithout } from "./providers/keys.ts";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +20,7 @@ export async function startWhisper(): Promise<string | null> {
   const bin = whisperBinary();
   if (!bin) return "whisper-server isn't installed (brew install whisper-cpp)";
   if (!existsSync(WHISPER_MODEL)) return `the speech model is missing (${WHISPER_MODEL}); run npm run setup`;
-  server = spawn(bin, ["-m", WHISPER_MODEL, "-l", "auto", "--port", String(PORT), "-t", "4", "-nt"], { stdio: "ignore" });
+  server = spawn(bin, ["-m", WHISPER_MODEL, "-l", "auto", "--port", String(PORT), "-t", "4", "-nt"], { stdio: "ignore", env: envWithout() });
   process.on("exit", () => server?.kill());
   for (let i = 0; i < 100; i++) {
     try { if ((await fetch(`http://127.0.0.1:${PORT}/`)).ok) return null; } catch {}

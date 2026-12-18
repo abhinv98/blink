@@ -5,6 +5,7 @@ import { query, createSdkMcpServer, type SDKUserMessage, type Query } from "@ant
 import { defineTool, toSdkTool, type BlinkTool, type ToolGroup } from "./tools.ts";
 import { recordUsage, costOf, canSpend, limits, type CostSource } from "./providers/usage.ts";
 import { redact } from "./providers/types.ts";
+import { envWithout } from "./providers/keys.ts";
 import { z } from "zod";
 import { modelRoute, type Step as AuditStep } from "./trace.ts";
 import type { Native, Reply } from "./native.ts";
@@ -830,7 +831,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         effort: (process.env.BLINK_EFFORT as "low" | "medium" | "high") ?? "low",
         includePartialMessages: true,
         // claude.ai connectors on the account would add hundreds of tool definitions to every request
-        env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", MAX_THINKING_TOKENS: "0" },
+        env: { ...envWithout("ANTHROPIC_API_KEY"), ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", MAX_THINKING_TOKENS: "0" },
       },
     });
     this.q = q;
