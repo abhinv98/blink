@@ -162,7 +162,9 @@ export class LoopAgent extends Agent {
     const byName = new Map(tools.map((x) => [x.name, x]));
     const specs = tools.map(toolSpec);
     const messages: ChatMessage[] = [{ role: "system", content: systemPrompt("", local, lite) }];
-    for (const h of this.history) messages.push({ role: "user", content: h.user }, { role: "assistant", content: h.assistant, reasoning: h.reasoning });
+    // Small local models repeat an earlier answer instead of answering the new command ("Hello" -> "There are 13 tabs"),
+    // so they get each command on its own.
+    if (!lite) for (const h of this.history) messages.push({ role: "user", content: h.user }, { role: "assistant", content: h.assistant, reasoning: h.reasoning });
     messages.push({ role: "user", content: this.prompt(command, ctx) });
     // The turn's requests stop when this turn is interrupted or when the whole task is stopped.
     const ctl = new AbortController();

@@ -487,6 +487,9 @@ function onFinal(h: Heard) {
     h.text = m[1];
     if (!h.text.trim()) { native.hud("Yes?", "listening"); return; }
   }
+  // "Hello", "thanks", "ok": answered at once, never sent to a model (a small one answers a greeting with the last
+  // thing it talked about).
+  if (GREETING.test(n)) { native.hud("Hi. What should I do?", "done"); console.log(`⚡ ${h.text}  →  Hi. What should I do?`); return; }
   if (MODE === "ptt") { void handle(h); return; } // a held key means a whole thought: no fragment guessing needed
   // A fragment said a moment ago ("open", pause, "wikipedia") is the start of this sentence.
   if (fragment && h.final - fragment.final < 3000) { h.text = `${fragment.text} ${h.text}`; h.merged = fragment.text; h.speechStart = fragment.speechStart ?? h.speechStart; }
