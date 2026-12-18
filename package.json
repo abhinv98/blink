@@ -1,6 +1,6 @@
 {
   "name": "blink",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Voice-driven, lightning-fast Mac control for AI agents",
   "type": "module",
