@@ -35,6 +35,8 @@ const CUE: Partial<Record<IntentAction, RegExp>> = {
   new_tab: /\btabs?\b/, close_tab: /\btabs?\b/, go_back: /\bback\b|\bprevious\b/, go_forward: /\bforward\b|\bnext page\b/, reload: /\breload|refresh\b/,
   zoom_in: /\bzoom|bigger|larger\b/, zoom_out: /\bzoom|smaller\b/, scroll_down: /\bscroll|down\b/, scroll_up: /\bscroll|up\b/,
   volume_up: /\bvolume|sound|louder|audio\b/, volume_down: /\bvolume|sound|quieter|softer|audio\b/, mute: /\bmute|silence\b/,
+  // "head back one page" isn't a tab called "head back": switching needs words that mean going somewhere.
+  switch_tab: /\b(tabs?|go to|switch|take me|back to|return to|show|bring up|pull up|jump to|open)\b/,
 };
 const KEY: Partial<Record<IntentAction, string>> = { new_tab: "cmd+t", close_tab: "cmd+w", go_back: "cmd+[", go_forward: "cmd+]", reload: "cmd+r", zoom_in: "cmd+=", zoom_out: "cmd+-", scroll_down: "pagedown", scroll_up: "pageup" };
 // Clauses in the command ("open notes and type buy milk" has two): a model that returns more steps than that has
@@ -49,6 +51,13 @@ export const isQuestion = (said: string) => {
   return QUESTION_WORD.test(t) || (/\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t) && !/^please\b/i.test(t));
 };
 
+// Counts and repeats ("zoom in twice") aren't in the step format: a plan for them would do it once.
+const REPEAT = /\b(twice|thrice|again|(\d+|two|three|four|five|a few|several) times|each|every|all)\b/i;
+// Typing needs the user to have asked for typing, outside the words to type: "send this message" is not dictation.
+const TYPE_CUE = /\b(type|write|enter|jot|put|add|note|dictate|fill in|say)\b/i;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const without = (said: string, values: string[]) => values.reduce((t, v) => (v ? t.replace(new RegExp(escapeRe(v), "i"), " ") : t), said);
+
 export type Grounding = { ok: true; plan: Plan } | { ok: false; reason: string; handOff: boolean };
 
 export function ground(said: string, steps: IntentStep[]): Grounding {
@@ -56,8 +65,14 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
   if (isQuestion(said)) return { ok: false, reason: "a question: the tool loop answers it", handOff: true };
   if (steps.some((s) => s.action === "answer_question" || s.action === "unsupported")) return { ok: false, reason: "needs the full model loop", handOff: true };
   if (steps.length > clauses(said)) return { ok: false, reason: `${steps.length} steps for a ${clauses(said)}-part command`, handOff: true };
+  if (REPEAT.test(said)) return { ok: false, reason: "a count or repeat the steps can't express", handOff: true };
+  // Fewer steps than the command has parts drops one ("open github and press sign in" as just "open github"). Words
+  // inside a step's value ("search for salt and pepper") aren't parts.
+  const parts = clauses(without(said, steps.map((x) => x.value.trim())));
+  if (steps.length < parts) return { ok: false, reason: `${steps.length} step${steps.length > 1 ? "s" : ""} for a ${parts}-part command`, handOff: true };
   const s0 = said.toLowerCase();
   const out: Step[] = [];
+  let site: string | undefined;
   for (const st of steps) {
     const v = st.value.trim();
     const cue = CUE[st.action];
@@ -66,6 +81,7 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
       case "open_app": case "quit_app": {
         if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
         const url = st.action === "open_app" ? siteUrl(v) : null; // "watch youtube" means the site, not an app
+        if (url) site = v;
         out.push(url ? { cmd: "open_url", args: { url } } : { cmd: st.action, args: { name: v } });
         break;
       }
@@ -75,10 +91,12 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
         out.push({ cmd: "open_url", args: { url: /^https?:\/\//i.test(v) ? v : `https://${v}` } });
         break;
       }
-      case "web_search":
+      case "web_search": {
         if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
-        out.push({ cmd: "open_url", args: { url: `https://www.google.com/search?q=${encodeURIComponent(v)}` } });
+        const q = v.replace(/^(?:search(?: the web| online| google)?(?: for)?|look up|google)\s+/i, "").trim() || v;
+        out.push({ cmd: "open_url", args: { url: `https://www.google.com/search?q=${encodeURIComponent(q)}` } });
         break;
+      }
       case "switch_tab": case "find_on_page": case "press_link":
         if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
         out.push(st.action === "switch_tab" ? { cmd: "switch_tab", args: { query: v } } : st.action === "find_on_page" ? { cmd: "find_text", args: { query: v, highlight: true } } : { cmd: "press_text", args: { query: v } });
@@ -86,6 +104,7 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
       case "type_text":
         // Only text the user dictated, word for word.
         if (!v || !s0.includes(v.toLowerCase())) return { ok: false, reason: "typed text must be the user's own words", handOff: true };
+        if (!TYPE_CUE.test(without(said, [v]))) return { ok: false, reason: "typing wasn't asked for", handOff: true };
         out.push({ cmd: "type", args: { text: v } });
         break;
       case "volume_up": case "volume_down": out.push({ cmd: "volume", args: { change: st.action === "volume_up" ? 10 : -10 } }); break;
@@ -93,7 +112,9 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
       default: out.push({ cmd: "key", args: { combo: KEY[st.action]! } });
     }
   }
-  return { ok: true, plan: { label: steps.map((x) => x.action.replace(/_/g, " ") + (x.value ? ` ${x.value}` : "")).join(", "), steps: out } };
+  // Like the fast path: a site that is already open in a tab is switched to, not opened again.
+  const preferTab = out.length === 1 && site ? site : undefined;
+  return { ok: true, plan: { label: steps.map((x) => x.action.replace(/_/g, " ") + (x.value ? ` ${x.value}` : "")).join(", "), steps: out, ...(preferTab ? { preferTab } : {}) } };
 }
 
 export type Extracted = { steps?: IntentStep[]; error?: string; result?: ChatResult };

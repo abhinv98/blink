@@ -278,6 +278,25 @@ test("intent mode: a small local model's steps run only when every target is the
   assert.equal(ground("what apps are running?", [{ action: "web_search", value: "apps running" }]).ok, false);
   assert.equal(ground("is gmail open in a tab?", [{ action: "switch_tab", value: "gmail" }]).ok, false);
   assert.equal(ground("can you open notes?", [{ action: "open_app", value: "Notes" }]).ok, true, "a polite request is still a request");
+  // Measured on qwen3:0.6b in benchmark v2 (main suite, and h-head-back from the held-out suite):
+  assert.equal(ground("zoom in twice on this page", [{ action: "zoom_in", value: "" }]).ok, false, "a count the steps can't express");
+  assert.equal(ground("open github and press sign in", [{ action: "open_app", value: "GitHub" }]).ok, false, "a dropped part");
+  assert.equal(ground("go to example.com and click pricing", [{ action: "open_url", value: "example.com" }, { action: "type_text", value: "click pricing" }]).ok, false, "typing nobody asked for");
+  assert.equal(ground("send this message", [{ action: "type_text", value: "send this message" }]).ok, false, "a command is not dictation");
+  assert.equal(ground("head back one page", [{ action: "switch_tab", value: "head back" }]).ok, false, "not a tab called 'head back'");
+  assert.equal(ground("search for salt and pepper", [{ action: "web_search", value: "salt and pepper" }]).ok, true, "'and' inside the search isn't a second part");
+  const q = ground("search for salt and pepper", [{ action: "web_search", value: "search for salt and pepper" }]);
+  assert.ok(q.ok && String(q.plan.steps[0].args?.url).endsWith("q=salt%20and%20pepper"), "the search is for the words, not for 'search for'");
+  const site = ground("show me the github issues", [{ action: "open_app", value: "GitHub" }]);
+  assert.ok(site.ok && site.plan.preferTab === "GitHub", "an open GitHub tab is switched to before opening the site again");
+});
+test("a model that acts, then writes its next step as text, has left the request part done", async () => {
+  const { native } = fakeNative();
+  const { p } = scripted([() => call("do", { steps: [{ action: "open_url", url: "https://www.youtube.com" }], done: true }), () => ({ text: 'Type text: "lofi beats"' })]);
+  const s = await new LoopAgent(native, focus, { provider: p, models: { fast: "m" } }).send("open youtube and search for lofi beats");
+  assert.equal(s.ok, false);
+  assert.equal(s.providerError?.kind, "partial");
+  assert.match(String(s.result), /^Partly done/);
 });
 test("intent mode isn't tried for a question: no structured call, straight to the tool loop", async () => {
   const { native } = fakeNative();
