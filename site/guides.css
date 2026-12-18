@@ -28,7 +28,7 @@
 .copy :is(a, code) { text-decoration-thickness: 1px; }
 .copy a:hover, .related a:hover, .intro nav a:hover { background-color: var(--accent); }
 .copy code { font: .87em/1.5 ui-monospace, monospace; }
-.copy pre { margin-bottom: 0; padding: 24px; background: var(--ink); color: var(--paper); border-radius: 28px; white-space: pre; overflow-wrap: normal; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
+.copy pre { margin-bottom: 0; padding: 24px; background: var(--ink); color: var(--paper); border-radius: 28px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
 .copy pre code { font-size: clamp(.8rem, 1.2vw, 1.1rem); }
 .copy table { width: 100%; border-collapse: collapse; font-size: clamp(1rem, 1.2vw, 1.1rem); }
 .copy :is(th,td) { text-align: left; padding: 15px 18px 15px 0; vertical-align: top; border-bottom: 1px solid #0d2a1c25; overflow-wrap: break-word; hyphens: manual; }

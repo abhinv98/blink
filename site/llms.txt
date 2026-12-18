@@ -1,14 +1,15 @@
 # Blink
 
-> Blink is an open-source (MIT) computer-use agent for macOS by GroundUP. You control your Mac by voice or typed commands. Everyday actions such as switching tabs and apps, opening sites, finding text on a page, pressing a link by name, zooming, scrolling and putting windows side by side run locally through macOS Accessibility, with no LLM call and no API key. Requests that need reasoning go to Claude, either with an Anthropic API key or through Claude Desktop, which connects to Blink's local MCP server and uses your Claude plan.
+> Blink is an MIT-licensed computer-use agent for macOS from GroundUP. It accepts voice and typed commands. Built-in actions such as switching tabs, opening apps, finding text and arranging windows run without an LLM or API key.
 
-Key facts:
+## Using Blink
 
-- Platform: macOS 14 or later, Node.js 23.6 or later, Apple's Command Line Tools. Written in TypeScript with a Swift native helper.
-- Cost: built-in commands have no model fee. In a saved run of 12 typed commands, 9 took the native route with no model call. Claude Haiku requests cost about $0.003 (median) and Sonnet requests a few cents.
-- Speed: native commands take about 70 ms (median) on an 8 GB M-series Mac mini.
-- Relation to OpenAI Skydive: Blink is an open-source alternative. Skydive streams the screen to a large model. Blink reads the screen as text and calls a model only when needed. In the project's own measurements, Blink was faster at structural actions such as find on page and returning to an earlier tab, while Skydive was faster when it acted during speech and stronger at visual tasks, dragging and games.
-- Limits: macOS only. Precise drags, games, canvases and CAPTCHAs need screenshots and a model. Blink is an app and MCP server, not an importable library.
+- Install from source with macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. Blink uses TypeScript and a Swift helper.
+- Run `npm start -- --no-agent` for built-in voice commands or `npm run text -- --no-agent` for typed input. These modes disable the Claude agent. Opening sites still uses the network.
+- For more complex requests inside Blink, enable the Anthropic API. Unmatched requests and some failed actions can then trigger paid calls. Claude Desktop can separately invoke Blink’s local MCP tools under the user’s Claude account.
+- In a saved run on one Mac mini, 9 of 12 typed commands used the native route. Seven commands had app or URL checks. Speech recognition was excluded. Those counts describe routing and check coverage. They do not establish a completion rate.
+- Blink is an independent open-source alternative to OpenAI Skydive for Mac. Developers can use the stdio MCP server. There is no standalone importable SDK in v0.2.
+- Supervise actions. Accessibility labels can be incomplete. A connected client or Claude can receive window text or screenshots.
 
 ## Guides
 

@@ -9,21 +9,21 @@
     gtag('js', new Date());
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>
+  <script id="legacy-progress-links">
     // Keep links shared before the tracker moved to its own page.
     if (/^#(progress|next|v[0-9]+-[0-9]+-[0-9]+)$/.test(location.hash)) {
       location.replace("/progress/" + location.search + (location.hash === "#progress" ? "" : location.hash));
     }
   </script>
   <title>Blink – Open-source computer use and voice control for Mac</title>
-  <meta name="description" content="Open-source computer-use agent for macOS. Control your Mac by voice: switch tabs, open apps and arrange windows with no LLM or API key. Connect Claude via MCP.">
+  <meta name="description" content="Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.">
   <link rel="canonical" href="https://use2blink.dev/">
   <meta name="robots" content="max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Blink">
   <meta property="og:url" content="https://use2blink.dev/">
   <meta property="og:title" content="Blink – Open-source computer use and voice control for Mac">
-  <meta property="og:description" content="Open-source computer-use agent for macOS. Control your Mac by voice: switch tabs, open apps and arrange windows with no LLM or API key. Connect Claude via MCP.">
+  <meta property="og:description" content="Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.">
   <meta property="og:image" content="https://use2blink.dev/media/blink.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -47,12 +47,14 @@
         "@type": ["SoftwareApplication", "SoftwareSourceCode"],
         "@id": "https://use2blink.dev/#blink",
         "name": "Blink",
-        "description": "Open-source computer-use agent and voice control for macOS. Blink runs everyday commands locally with no LLM call and uses Claude, directly or over MCP, for tasks that need reasoning.",
+        "description": "Blink runs built-in voice and text commands on macOS without an LLM. Optionally enable Claude or connect a desktop client to the local MCP server.",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS 14 or later",
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "sameAs": ["https://github.com/abhinv98/blink"],
         "url": "https://use2blink.dev/",
+        "image": "https://use2blink.dev/media/blink.png",
+        "author": { "@type": "Organization", "name": "GroundUP" },
         "codeRepository": "https://github.com/abhinv98/blink",
         "license": "https://github.com/abhinv98/blink/blob/main/LICENSE",
         "programmingLanguage": [
@@ -66,7 +68,7 @@
         "@id": "https://use2blink.dev/#page",
         "url": "https://use2blink.dev/",
         "name": "Blink – Open-source computer use and voice control for Mac",
-        "description": "Open-source computer-use agent for macOS. Control your Mac by voice: switch tabs, open apps and arrange windows with no LLM or API key. Connect Claude via MCP.",
+        "description": "Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.",
         "isPartOf": {
           "@id": "https://use2blink.dev/#website"
         },
@@ -83,14 +85,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=hello1">
+  <link rel="stylesheet" href="styles.css?v=guides1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
 </head>
 <body>
   <header class="top">
     <a class="brand" href="#top" aria-label="Blink, home"><img src="logo.svg" alt="" width="46" height="22"><span>blink</span></a>
-    <nav class="top-links" aria-label="Main"><a href="#why">Why</a><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="/progress/">Progress</a><a href="/contact/">Contact</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
+    <nav class="top-links" aria-label="Main"><a href="#why">Why</a><a href="#try">Try it</a><a href="#speed">Speed</a><a href="#proof">Tested</a><a href="#guides">Guides</a><a href="/progress/">Progress</a><a href="/contact/">Contact</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
   </header>
 
   <!-- Blink's own island narrates the page as you scroll -->
@@ -109,7 +111,7 @@
       </svg>
       <div class="hero-text">
         <h1 id="hero-h">Say it.<br>It's done.</h1>
-        <p class="hero-sub">Blink is open-source voice control for Mac, built by GroundUP. Hold Right Option and say “Go back to the GitHub tab.” Blink switches tabs, opens apps and arranges windows without calling an AI model.</p>
+        <p class="hero-sub">Blink is an open-source computer-use agent for Mac, built by GroundUP. Hold Right Option and say “Go back to the GitHub tab.” Blink switches tabs, opens apps and arranges windows without an LLM or API key.</p>
         <a class="pill-btn" href="https://github.com/abhinv98/blink">Get Blink on GitHub</a>
       </div>
     </section>
@@ -117,7 +119,8 @@
     <section class="why" id="why" aria-labelledby="why-h" data-guide="Why fewer model calls matter">
       <h2 id="why-h">The more you use Blink, the less it should rely on AI.</h2>
       <div class="why-text">
-        <p class="lead">Blink already switches tabs, finds text and arranges windows on your Mac without calling an AI model.</p>
+        <p class="lead">Why should switching a tab cost an API call?</p>
+        <p>I built Blink as an <a href="/skydive-alternative/">open-source alternative to OpenAI Skydive</a>. Blink uses macOS Accessibility to read buttons, links and fields. Its <a href="/macos-voice-commands/">built-in commands</a> run directly on your Mac.</p>
         <p>I want that to work for entire routines. Imagine showing Blink how you set up your workspace once. Tomorrow, you say “Start my workday” and it opens your project, finds your task list and puts them side by side. No model call needed.</p>
         <p>That’s the goal. I started with my own Mac, and I’m building Blink in public to show how much I can do without an expensive AI plan. You can <a href="/progress/">follow the progress</a>, test it on your Mac and help decide what it should learn next.</p>
         <a class="pill-btn" href="https://github.com/abhinv98/blink">Contribute on GitHub</a>
@@ -151,11 +154,11 @@
 
     <section class="speed" id="speed" aria-labelledby="speed-h" data-guide="Timed on a Mac mini">
       <h2 id="speed-h">How fast is Blink?</h2>
-      <div class="tile tile-a"><p class="fig"><span data-count="0.07" data-dec="2">0.07</span> s</p><p class="cap">median for an instant command like “back to the GitHub tab”. Skydive took 2.5 s for that in Theo's live demo.</p></div>
-      <div class="tile tile-b"><p class="fig"><span data-count="30" data-dec="0">30</span>×</p><p class="cap">faster at its best: tabs, apps, zoom and find on page were 5 to 30 times quicker</p></div>
-      <div class="tile tile-c"><p class="fig">$<span data-count="0.003" data-dec="3">0.003</span></p><p class="cap">median cost for a Claude Haiku command in my tests. Built-in commands have no model fee.</p></div>
+      <div class="tile tile-a"><p class="fig"><span data-count="0.07" data-dec="2">0.07</span> s</p><p class="cap">to switch back to a Wikipedia tab in one typed run. The check confirmed the active site.</p></div>
+      <div class="tile tile-b"><p class="fig"><span data-count="9" data-dec="0">9</span>/12</p><p class="cap">typed commands used native actions in the <a href="/benchmarks/">saved replay</a>. Seven commands had outcome checks.</p></div>
+      <div class="tile tile-c"><p class="fig">$<span data-count="0.003" data-dec="3">0.003</span></p><p class="cap">estimated median cost for a Claude Haiku command in my earlier tests. Built-in commands have no model fee.</p></div>
       <div class="ledger">
-        <p class="ledger-h">I timed three runs of typed Blink commands on a Mac mini, excluding speech recognition. I timed similar Skydive actions frame by frame from <a href="https://youtu.be/UJMrCTgJi0I">Theo’s live demo</a>. <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Method and raw numbers</a></p>
+        <p class="ledger-h">I timed three runs of typed Blink commands on a Mac mini, excluding speech recognition. The comparison uses different tasks and input methods. I timed similar Skydive actions frame by frame from <a href="https://youtu.be/UJMrCTgJi0I">Theo’s live demo</a>. <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">Method and raw numbers</a></p>
         <table>
           <thead><tr><th scope="col">Action</th><th scope="col">Skydive</th><th scope="col">Blink</th></tr></thead>
           <tbody>
@@ -181,11 +184,11 @@
     <section class="how" id="how" aria-labelledby="how-h" data-guide="Three speeds, picked for you">
       <h2 id="how-h">Three speeds, picked for you</h2>
       <div class="stages" data-ui>
-        <div class="stage s1"><p class="dur">0.07 s</p><p class="clause">Instant: tabs, apps, links, find, zoom, scroll. No model at all.</p></div>
-        <div class="stage s2"><p class="dur">About 2 s</p><p class="clause">Claude Haiku: most other things, reading the screen's structure, not a video of it.</p></div>
-        <div class="stage s3"><p class="dur">About 4.5 s</p><p class="clause">Claude Sonnet: planning, writing and anything it has to look at.</p></div>
+        <div class="stage s1"><p class="dur">0.07 s</p><p class="clause">One native tab switch, without an LLM call.</p></div>
+        <div class="stage s2"><p class="dur">About 2 s</p><p class="clause">Claude Haiku reads labels and text to handle unfamiliar requests.</p></div>
+        <div class="stage s3"><p class="dur">About 4.5 s</p><p class="clause">Claude Sonnet can plan, write and inspect window images.</p></div>
       </div>
-      <p class="how-note">These are typical times from my runs. I widened the shortest bar to fit the text. Choose “Any language” in setup to use whisper.cpp for speech recognition on your Mac.</p>
+      <p class="how-note">These examples come from my earlier runs on one Mac. I widened the shortest bar to fit the text. Choose “Any language” in setup to use whisper.cpp for speech recognition on your Mac.</p>
     </section>
 
     <section class="proof" id="proof" aria-labelledby="proof-h" data-guide="Every number has a source">
@@ -199,17 +202,29 @@
         <div class="t"><p class="mark">87% · 68.6%</p><p>OpenAI Operator on WebVoyager, self-reported and in an <a href="https://arxiv.org/abs/2603.29020">independent re-run</a>. I used a different set of tasks for Blink.</p></div>
         <div class="t"><p class="mark">About 2 min</p><p>per task for Skydive on OSWorld 2.1, the only benchmark <a href="https://the-decoder.com/openai-launches-skydive-to-let-chatgpt-control-computers-via-live-video/">OpenAI published</a>. No per-action times.</p></div>
         <figure class="t t-img t-wide"><img src="media/verified.jpg" alt="Chrome on the word-search level beside Opera GX showing the captcha verified" width="1600" height="730" loading="lazy"></figure>
-        <div class="t t-half"><p class="mark">From $100</p><p>a month: Skydive comes with ChatGPT Pro and counts against <a href="https://www.orcarouter.ai/blog/openai-skydive-gpt-6-1-terra">5 to 25 hours a week</a>. Blink is free; you pay Anthropic per command.</p></div>
+        <div class="t t-half"><p class="mark">$0</p><p>in LLM fees for built-in commands. Start with <a href="/macos-voice-commands/">voice or text and no API key</a>. If you enable Claude, API charges or plan limits may apply.</p></div>
         <div class="t t-half"><p class="mark">0.8 s</p><p>to hear a Spanish command and tell which language it was, on the Mac with whisper.cpp. Hindi took 3.8 s, cold.</p></div>
+      </div>
+    </section>
+
+    <section class="guides" aria-labelledby="guides-h" id="guides" data-guide="Explore Blink">
+      <h2 id="guides-h">Inside Blink</h2>
+      <div>
+        <a href="/low-cost-computer-use/">What does computer use cost?</a>
+        <a href="/macos-voice-commands/">10 Mac commands without an API key</a>
+        <a href="/skydive-alternative/">Blink and OpenAI Skydive compared</a>
+        <a href="/mcp-server/">Connect Claude Desktop via MCP</a>
+        <a href="/benchmarks/">Follow 12 commands through Blink</a>
       </div>
     </section>
 
     <section class="faq" id="faq" aria-labelledby="faq-h" data-guide="Blink FAQ">
       <h2 id="faq-h">Blink FAQ</h2>
       <dl>
+        <div id="about"><dt>What is Blink?</dt><dd>Blink is GroundUP’s open-source voice and text agent for macOS. It uses native Mac controls for familiar commands. Developers can also connect its <a href="/mcp-server/">local MCP server</a> to Claude Desktop.</dd></div>
         <div id="commands"><dt>What can I control by voice on my Mac?</dt><dd>Blink can switch apps and tabs, follow a link by name, find text, type, scroll and arrange windows. Try “Find Kipling on this page” in the <a href="#try">browser demo</a> to see how it highlights matches. See the <a href="/macos-voice-commands/">commands that need no API key</a>.</dd></div>
         <div id="cost"><dt>Is Blink free to use?</dt><dd>Yes. Blink is <a href="https://github.com/abhinv98/blink/blob/main/LICENSE">MIT-licensed</a>. Its built-in commands run without an API key or model fees. Tasks that use Claude can incur API charges or count toward your Claude plan. See <a href="/low-cost-computer-use/">what each command costs</a>.</dd></div>
-        <div id="claude"><dt>Do I need a Claude API key?</dt><dd>Only for spoken requests that need Claude. If you connect Blink to the Claude app for Mac, you can also give tasks to Claude there using your existing plan. Blink reads the interface through macOS Accessibility and can act on the result. Follow the <a href="/mcp-server/">MCP server guide</a> to set it up.</dd></div>
+        <div id="claude"><dt>Do I need a Claude API key?</dt><dd>Built-in commands work without a key. Blink’s own agent uses an Anthropic API key for Claude requests, including some failed native actions. If you connect Blink to the Claude app for Mac, you can also give tasks to Claude there using your existing plan. Blink reads the interface through macOS Accessibility and can act on the result. Follow the <a href="/mcp-server/">MCP server guide</a> to set it up.</dd></div>
         <div id="requirements"><dt>How do I install Blink?</dt><dd>On macOS 14 or later, install Node.js 23.6 or later and Apple’s Command Line Tools. Run the <a href="#start">setup commands</a> in Terminal and grant the requested Accessibility, Microphone and Speech Recognition permissions. Windows support is planned.</dd></div>
         <div id="privacy"><dt>What data leaves my Mac?</dt><dd>For local transcription, choose “Any language” to use whisper.cpp. Apple’s recognizer runs on-device when supported. When a task needs Claude, Blink can send the transcript, app and tab names, page text or a window screenshot.</dd></div>
         <div id="learning"><dt>Does Blink learn my routines?</dt><dd>Blink currently recognizes a built-in set of commands. Teaching it a custom routine and replaying it without an AI call is a goal for a future release. See <a href="/progress/">what’s available today</a>.</dd></div>
@@ -221,7 +236,7 @@
     <section class="start" id="start" aria-labelledby="start-h" data-guide="Your turn">
       <div class="start-text">
         <h2 id="start-h">Install Blink on your Mac</h2>
-        <p>Paste the commands in Terminal. Setup connects Blink to the Claude app if you have it, asks for an API key and how you want to talk, then a sketched tour shows you where to speak. Needs macOS 14+, Node 23.6+ and Apple's command line tools.</p>
+        <p>You need macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. Paste the commands in Terminal. On a fresh install, press Enter at the API key prompt to use <a href="/macos-voice-commands/">built-in commands</a>. The <a href="/mcp-server/">Claude Desktop connection</a> is optional.</p>
       </div>
       <div class="dialog" data-ui role="group" aria-labelledby="dlg-h">
         <p class="dlg-title" id="dlg-h">Install Blink</p>
@@ -235,7 +250,7 @@ cd blink &amp;&amp; npm install
 npm run setup
 npm start</code></pre>
         <button type="button" class="dlg-go" id="copy">Copy the commands</button>
-        <p class="dlg-after" id="copied" aria-live="polite">Then hold Right Option and say hello.</p>
+        <p class="dlg-after" id="copied" aria-live="polite">Then hold Right Option and say “Open Safari”.</p>
       </div>
     </section>
   </main>
@@ -270,6 +285,6 @@ npm start</code></pre>
       <a class="pill-btn pill-small" href="#top">Back to top</a>
     </div>
   </footer>
-  <script src="app.js"></script>
+  <script src="app.js?v=guides1"></script>
 </body>
 </html>

@@ -15,7 +15,7 @@ assert.match(html, /src="\/progress\.js(\?[^"]*)?"/);
 for (const [hash, expected] of [["#progress", ""], ["#v0-1-0", "#v0-1-0"], ["#next", "#next"], ["#why", null]]) {
   let target = null;
   const location = { hash, search: "?ref=test", replace(url) { target = url; } };
-  runInNewContext(home.match(/<script>([\s\S]*?)<\/script>/)[1], { location });
+  runInNewContext(home.match(/<script id="legacy-progress-links">([\s\S]*?)<\/script>/)[1], { location });
   assert.equal(target, expected === null ? null : "/progress/?ref=test" + expected);
 }
 const current = "v" + version.replaceAll(".", "-");

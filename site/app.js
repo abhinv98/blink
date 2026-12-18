@@ -178,7 +178,7 @@ function count(el) {
   seg.forEach((s) => s.addEventListener("click", () => { any = s.dataset.stt === "any"; seg.forEach((x) => x.setAttribute("aria-checked", String(x === s))); render(); }));
   folder.addEventListener("input", render);
   document.getElementById("copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(code.textContent.replace(/ +# .*$/m, "")); done.textContent = "Copied. Paste them in Terminal, then hold Right Option and say hello."; }
+    try { await navigator.clipboard.writeText(code.textContent.replace(/ +# .*$/m, "")); done.textContent = "Copied. Paste them in Terminal, then hold Right Option and say “Open Safari”."; }
     catch { done.textContent = "Select the commands above and copy them."; }
   });
   render();

@@ -86,29 +86,29 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Stack+Sans+Headline:wght@300&family=Stack+Sans+Text:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=hello1">
+  <link rel="stylesheet" href="/styles.css?v=guides1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css?v=4">
+  <link rel="stylesheet" href="/guides.css?v=5">
   <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
     <a class="brand" href="/" aria-label="Blink, home"><img src="/logo.svg" alt="" width="46" height="22"><span>blink</span></a>
-    <nav class="top-links" aria-label="Main"><a href="/#why">Why</a><a href="/#try">Try it</a><a href="/#speed">Speed</a><a href="/#proof">Tested</a><a href="/progress/">Progress</a><a href="/contact/">Contact</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
+    <nav class="top-links" aria-label="Main"><a href="/#why">Why</a><a href="/#try">Try it</a><a href="/#speed">Speed</a><a href="/#proof">Tested</a><a href="/#guides">Guides</a><a href="/progress/">Progress</a><a href="/contact/">Contact</a><a href="https://github.com/abhinv98/blink">GitHub</a></nav>
   </header>
   <main>
     <div class="intro">
       <div>
         <nav aria-label="Breadcrumb"><a href="/">Blink</a> / Low-cost computer use</nav>
         <h1>Low-cost computer use for macOS</h1>
-        <p>Most computer-use agents send a screenshot to a large model at every step. Blink reads the screen through macOS Accessibility instead and runs everyday actions, such as switching tabs or finding text, with no model call. It calls Claude only when a request needs reasoning.</p>
+        <p>Blink is a free, open-source computer-use agent for Mac. You can switch tabs, find text and arrange windows without an API key. For tasks that need a model, you can choose whether to enable Claude.</p>
         <a class="pill-btn" href="/macos-voice-commands/">See the free commands</a>
       </div>
       <aside class="sample" aria-label="Recorded routes">
         <div class="sample-top"><img src="/logo.svg" width="46" height="22" alt="">Saved benchmark run</div>
         <p class="feature">9 of 12 at $0</p>
-        <p class="detail">Nine of the twelve typed commands took the native route: no model call, no screenshot and no API fee. <a href="/benchmarks/#results">See all twelve</a>.</p>
+        <p class="detail">Nine of twelve typed commands took the native route with no LLM fee. Seven of the twelve had an outcome check. <a href="/benchmarks/#results">See all twelve</a>.</p>
       </aside>
     </div>
     <section class="chapter">
@@ -116,8 +116,8 @@
         <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
         <h2>Where does computer-use cost come from?</h2>
       </div>
-      <div class="copy"><p>A screenshot-driven agent pays for every step. An image goes to a vision model, and the model returns the next click. A ten-step task means ten model calls, and an agent that gets stuck keeps paying.</p>
-<p>Blink starts with the text macOS already exposes to screen readers: window titles, tab names, and button and link labels. When a command matches a built-in pattern, Blink acts on that text directly. Requests that need judgment, such as summarising an issue or drawing a diagram, go to Claude. Claude reads page text first and falls back to a window image for games, canvases and other pages without an accessibility tree.</p></div>
+      <div class="copy"><p>With a metered API, sending another screenshot or asking a model for the next click can increase your bill. A single voice request can trigger several model calls if an app is slow or the first click misses.</p>
+<p>Blink starts with the text macOS already exposes to screen readers: window titles, tab names, and button and link labels. When a command matches a built-in pattern, Blink acts on that text directly. With the agent enabled, a request such as summarising an issue or drawing a diagram can go to Claude. Failed native actions can also trigger an API call. Claude reads page text first and falls back to a window image for games, canvases and other pages without an accessibility tree.</p></div>
     </section>
     <section class="chapter">
       <div class="chapter-head">
@@ -126,11 +126,11 @@
       </div>
       <div class="copy"><table><thead><tr><th scope="col">Route</th><th scope="col">Example</th><th scope="col">Typical time</th><th scope="col">Cost</th></tr></thead>
 <tbody>
-<tr><th scope="row">Native, no model</th><td>“Go back to the GitHub tab”</td><td>70 ms median</td><td>No model fee</td></tr>
+<tr><th scope="row">Native, no model</th><td>“Go back to the Wikipedia tab”</td><td>72 ms for a tab switch</td><td>No model fee</td></tr>
 <tr><th scope="row">Claude Haiku 5.5</th><td>“Tell me what the newest issue is about”</td><td>About 2 s</td><td>About $0.003 median</td></tr>
 <tr><th scope="row">Claude Sonnet 5.5</th><td>Planning, writing, drawing a diagram</td><td>About 4.5 s</td><td>A few cents</td></tr>
 <tr><th scope="row">Claude Desktop via MCP</th><td>Any task you give Claude</td><td>Varies</td><td>Your Claude plan, no API key</td></tr>
-</tbody></table><p>Times and API costs come from the <a href="https://github.com/abhinv98/blink#speed-and-cost">README</a> and <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">benchmark notes</a>, measured on one M-series Mac mini with 8 GB of memory in December 2026. Your tasks and Anthropic’s prices will change the numbers.</p></div>
+</tbody></table><p>Times and API costs come from the <a href="/benchmarks/#results">recorded replay</a>, <a href="https://github.com/abhinv98/blink#speed-and-cost">README</a> and <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">benchmark notes</a>, measured on one M-series Mac mini with 8 GB of memory in December 2026. Your tasks and Anthropic’s prices will change the numbers.</p></div>
     </section>
     <section class="chapter">
       <div class="chapter-head">
@@ -139,7 +139,7 @@
       </div>
       <div class="copy"><p>Start Blink with the agent switched off. Built-in commands still run, and anything unmatched stops instead of going to Claude.</p><pre><code>npm start -- --no-agent</code></pre>
 <p>To see where your own commands went, run the report. It summarises logged commands by route and timing, and lists Claude requests that a built-in rule could have handled.</p><pre><code>npm run report</code></pre>
-<p>For tasks that need reasoning but no API key, connect the <a href="/mcp-server/">MCP server</a> to Claude Desktop. Claude reads your windows as text through Blink, which uses less of your plan than sending screenshots.</p></div>
+<p>For tasks that need reasoning but no API key, connect the <a href="/mcp-server/">MCP server</a> to Claude Desktop. Claude can request window text and images. Your Claude plan limits still apply.</p></div>
     </section>
     <section class="chapter">
       <div class="chapter-head">

@@ -51,7 +51,7 @@ Blink acts on release (0–0.45 s later, near 0 when your words stopped changing
 | "Drag that to the recorded column" | done | — | **not supported** | Skydive |
 | Games, CAPTCHAs, ARC-AGI, Minecraft building | attempted, mixed | — | **not supported** (needs vision) | Skydive |
 
-Success on Blink's set: 12/12 in runs 2 and 3 (run 1 failed the web search; fixed).
+The [saved run](../bench/parity-results.json) recorded 12 commands without an execution error. Seven passed a URL or front-app check. Five had no independent check. The two unsupported tasks are outside the twelve. See the [per-command breakdown](https://use2blink.dev/benchmarks/#results).
 
 ## Cost and limits
 
@@ -60,12 +60,10 @@ Success on Blink's set: 12/12 in runs 2 and 3 (run 1 failed the web search; fixe
 - Skydive: draws on the ChatGPT plan's weekly allowance: 5 h on Pro $100, 10 h on Pro $200, 25 h on Pro $500, 2.7 h on
   Pro $500 Fastest (OpenAI Help Center, as reported).
 
-## What this says
+## What this historical comparison shows
 
-- **Blink is faster** wherever it can act on structure: tab and app switching, find-on-page, links and buttons by name,
-  shortcuts, URLs and searches; mostly 5–300 ms, against Skydive's 1.3–6 s for the same kind of action.
-- **Skydive is faster** when it acts while you are still speaking, and on vision-heavy work (finding by looking,
-  dragging, games, drawing in arbitrary apps).
+- Blink recorded shorter times for some tab switches and find-on-page examples. The different input methods, starting states and tasks prevent a general speed ranking.
+- Skydive sometimes acted during speech, and it finished the visual highlighting example sooner.
 - Next for Blink: act on stable partial speech before you finish (to match Skydive's "done as you finish"), faster
   find-and-highlight without two model calls, drag-and-drop, and a vision fallback for apps with no accessibility tree.
 
