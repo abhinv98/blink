@@ -298,6 +298,18 @@ test("a model that acts, then writes its next step as text, has left the request
   assert.equal(s.providerError?.kind, "partial");
   assert.match(String(s.result), /^Partly done/);
 });
+test("a short order instead of a report is a step not taken; a report or an answer to a question is not", async () => {
+  const run = async (command: string, reply: string, act = true) => {
+    const { native } = fakeNative();
+    const turns = act ? [() => call("do", { steps: [{ action: "open_app", name: "Finder" }], done: true }), () => ({ text: reply })] : [() => ({ text: reply })];
+    return new LoopAgent(native, focus, { provider: scripted(turns).p, models: { fast: "m" } }).send(command);
+  };
+  const s = await run("open finder and then open notes", "Open the Notes app.");
+  assert.equal(s.providerError?.kind, "partial");
+  assert.equal((await run("open finder and then open notes", "Opened Finder and Notes.")).ok, true, "past tense is a report");
+  assert.equal((await run("how do I open settings?", "Open the Apple menu, then System Settings.", false)).ok, true, "an answer to a question");
+  assert.equal((await run("check the pricing tab and tell me the pro price", "Read the pricing page: Pro is $12 a month.")).ok, true);
+});
 test("intent mode isn't tried for a question: no structured call, straight to the tool loop", async () => {
   const { native } = fakeNative();
   const formats: boolean[] = [];

@@ -142,7 +142,7 @@ export class LoopAgent extends Agent {
     if (!run.error) { st.actionsDoneAt = performance.now(); this.onActionsDone(st); return g.plan.label; }
     if (run.steps.some((r) => r.safety === "blocked")) { st.blocked = run.error; return run.error; }
     if (run.steps.some((r) => r.ok) || !handOff(run)) { st.providerError = { kind: "intent_failed", message: run.error }; return run.error; }
-    st.intent.reason = `native step failed: ${run.error}`;
+    st.intent = { used: false, reason: `native step failed: ${run.error}`, steps: x.steps, outcome: run.outcome };
     return null; // nothing happened: the tool loop gets the command
   }
 
@@ -275,7 +275,11 @@ export class LoopAgent extends Agent {
     const ended = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0 && !st.intent?.used;
     const names = new Set([...byName.keys(), ...this.tools().map((t) => t.name)]);
     const wroteCall = ended && [...names].some((n) => writtenCall(n).test(final.trim()));
+    // A short order instead of a report ("Go to GitHub.", "Press sign in.") is the next step, written instead of done.
+    const narrated = ended && !wroteCall && !isQuestion(command) && final.trim().length < 80 && NEXT_STEP.test(final.trim());
     if (clean && !final.trim()) st.providerError = { kind: "empty_answer", message: `${this.model} gave no answer and took no action` };
+    else if (narrated && st.steps > 0) st.providerError = { kind: "partial", message: `Partly done: ${this.model} described its next step instead of doing it ("${final.slice(0, 60)}")` };
+    else if (narrated) st.providerError = { kind: "no_action", message: `${this.model} described a step instead of doing it ("${final.slice(0, 60)}")` };
     else if (wroteCall && st.steps > 0) st.providerError = { kind: "partial", message: `Partly done: ${this.model} wrote its next step as text instead of doing it ("${final.slice(0, 60)}")` };
     else if (wroteCall) st.providerError = { kind: "no_action", message: `${this.model} wrote a tool call as text instead of making it ("${final.slice(0, 60)}")` };
     else if (clean && ACTION.test(command.trim()) && !QUESTION_FIRST.test(command.trim())) st.providerError = { kind: "no_action", message: `${this.model} answered without doing anything ("${final.slice(0, 60)}")` };
@@ -292,6 +296,8 @@ export class LoopAgent extends Agent {
     return st;
   }
 }
+
+const NEXT_STEP = /^(?:now |next,? |then )?(?:go to|go back|open|press|click|tap|type|search|switch to|close|select|navigate to|scroll|find|enter)\b/i;
 
 // A tool call written out as text. Two-word names ("type_text", "Type text: …") are unambiguous; one-word names ("do",
 // "apps", "look") only count in call form ("<apps>", "do(", "look: {") so "Do you want…" is still an answer.
