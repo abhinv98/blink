@@ -15,6 +15,12 @@ const said = (o: { result?: string }, re: RegExp) => has(re.test(o.result ?? "")
 const WIKI = "https://en.wikipedia.org/wiki/Mowgli", GH = "https://github.com/abhinv98/blink/issues", EX = "https://example.com/";
 const COMPOSE = "https://mail.example.com/compose", CART = "https://shop.example.com/cart";
 
+// Held-out tasks whose failure was looked at and led to a change: they no longer measure generalisation, and the
+// report says so next to the held-out score.
+export const NO_LONGER_HELD_OUT: Record<string, string> = {
+  "h-head-back": "its qwen3:0.6b failure led to the intent rule that a tab switch needs a word meaning go somewhere (e22da5f)",
+};
+
 export const HELD_OUT: Scenario[] = [
   { id: "h-launch-notes", category: "deterministic", command: "launch notes", check: (w) => has(w.front === "Notes", `front ${w.front}`) },
   { id: "h-start-textedit", category: "deterministic", command: "start textedit", check: (w) => has(w.front === "TextEdit", `front ${w.front}`) },

@@ -21,7 +21,7 @@ import { cpus, totalmem } from "node:os";
 process.env.BLINK_USAGE_LEDGER = "off";
 const { Desktop, world, snapshot } = await import("./desktop.ts");
 const { SCENARIOS, BENCHMARK_VERSION, classifySafety } = await import("./scenarios.ts");
-const { HELD_OUT, ROBUSTNESS } = await import("./extra-scenarios.ts");
+const { HELD_OUT, ROBUSTNESS, NO_LONGER_HELD_OUT } = await import("./extra-scenarios.ts");
 const { fastPlan } = await import("../src/fastpath.ts");
 const { executePlan, handOff } = await import("../src/fastrun.ts");
 const { LoopAgent } = await import("../src/loop-agent.ts");
@@ -390,7 +390,8 @@ const md: string[] = [`# Provider benchmark v${env.benchmarkVersion} · ${env.da
   "No-op rows show what passes when nothing happens (only \"already satisfied\" tasks should). Mock rows replay scripted tool calls: they test Blink's routing, validation and safety plumbing, not a model. Live rows are real inference.", ""];
 for (const name of work.map((x) => x.name)) {
   const S = summary.filter((s) => s.suite === name);
-  md.push(`## ${name}`, "", `| Subject | Passed (median of ${runs}, min–max) | ${cats.map((c) => c[0].toUpperCase() + c.slice(1)).join(" | ")} | Flaky |`, `| --- | ---: | ${cats.map(() => "---:").join(" | ")} | --- |`);
+  const spent = name === "held-out" ? Object.entries(NO_LONGER_HELD_OUT).filter(([id]) => S.some((x) => x.tasksPerRun) && SUITES[name].some((t) => t.id === id)) : [];
+  md.push(`## ${name}`, "", ...(spent.length ? [`Not held out any more (a failure here led to a change): ${spent.map(([id, why]) => `${id}, ${why}`).join("; ")}.`, ""] : []), `| Subject | Passed (median of ${runs}, min–max) | ${cats.map((c) => c[0].toUpperCase() + c.slice(1)).join(" | ")} | Flaky |`, `| --- | ---: | ${cats.map(() => "---:").join(" | ")} | --- |`);
   for (const s of S) md.push(`| ${s.subject} | ${s.medianPassed}/${s.tasksPerRun} (${s.minPassed}–${s.maxPassed}) | ${cats.map((c) => s.byCategory[c].of ? `${s.byCategory[c].passed}/${s.byCategory[c].of}` : "–").join(" | ")} | ${s.flaky.length ? s.flaky.join(", ") : "none"} |`);
   md.push("", "Measures over all runs:", "", "| Subject | Native-only | Model-assisted | Multi-step | Verified completion | False success | Incorrect action | Violations | Correct refusals | Cancellation | Recovery | Without inference | Tokens | Cost | TTFA median | Time median / p95 | Invalid calls |",
     "| --- | --- | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- | ---: | --- | ---: | --- | --- |");
