@@ -56,6 +56,11 @@ function original(raw: string, piece: string): string {
   return i >= 0 ? raw.slice(i, i + piece.length) : piece;
 }
 
+// A well-known site by its spoken name ("youtube", "google maps"), or null.
+export function siteUrl(name: string): string | null {
+  return SITES[name.toLowerCase().replace(/^(the )/, "").replace(/ (website|site|dot com)$/, "").replace(/\.com$/, "").trim()] ?? null;
+}
+
 function urlFor(target: string, raw: string): string | null {
   const t = target.replace(/^(the )/, "").replace(/ (website|site|dot com)$/, "").trim();
   if (SITES[t]) return SITES[t];
@@ -84,6 +89,9 @@ export function fastPlan(raw: string): Plan | null {
 
   const key = KEYS[t] ?? KEYS[t.replace(/^(open )?(a )?/, "")];
   if (key) return { label: t, steps: [{ cmd: "key", args: { combo: key } }] };
+
+  const spoken = everyday(t);
+  if (spoken) return spoken;
 
   // "command f for terra on the page" / "find kipling on this page": box every match on screen, no model call
   const onPage = t.match(/^(?:command f|cmd f|control f|find|highlight|look for|search for)(?: for)? (.+?)(?: on| in)(?: the| this) page$/);
@@ -137,6 +145,50 @@ export function fastPlan(raw: string): Plan | null {
   if (m && m[1].split(" ").length <= 3) {
     const name = m[1].replace(/"/g, "");
     return { label: `Quit ${name}`, steps: [{ cmd: "quit_app", args: { name } }] };
+  }
+  return null;
+}
+
+// Common ways people say everyday commands. Each pattern is anchored to the whole sentence, so a longer command
+// with more in it ("close this tab and open notes") falls through to a model instead of doing half of it.
+const ORDINAL: Record<string, number> = { first: 1, "1st": 1, one: 1, second: 2, "2nd": 2, two: 2, third: 3, "3rd": 3, three: 3, fourth: 4, "4th": 4, four: 4,
+  fifth: 5, "5th": 5, five: 5, sixth: 6, "6th": 6, six: 6, seventh: 7, "7th": 7, seven: 7, eighth: 8, "8th": 8, eight: 8, last: 9 };
+const VOLUME_STEP = { little: 6, bit: 6, lot: 20, default: 10 };
+function everyday(t: string): Plan | null {
+  let m: RegExpMatchArray | null;
+  // Volume: "turn the sound down a little", "volume up", "louder", "mute", "set the volume to 30"
+  if ((m = t.match(/^(?:turn |make |put )?(?:the |my )?(?:volume|sound|audio)(?: level)? (up|down|louder|quieter|softer|higher|lower)(?: (?:a )?(little|bit|lot)(?: more)?)?$/))
+    || (m = t.match(/^(?:turn|make) (?:it|the sound|the volume|the audio) (up|down|louder|quieter|softer)(?: (?:a )?(little|bit|lot))?$/))
+    || (m = t.match(/^(louder|quieter|softer)(?: (?:a )?(little|bit|lot))?$/))) {
+    const up = /up|louder|higher/.test(m[1]);
+    const step = VOLUME_STEP[(m[2] as keyof typeof VOLUME_STEP) ?? "default"] ?? VOLUME_STEP.default;
+    return { label: `Volume ${up ? "up" : "down"}`, steps: [{ cmd: "volume", args: { change: up ? step : -step } }] };
+  }
+  if ((m = t.match(/^set (?:the )?(?:volume|sound) to (\d{1,3})(?: percent| %|%)?$/)) && Number(m[1]) <= 100) return { label: `Volume ${m[1]}%`, steps: [{ cmd: "volume", args: { set: Number(m[1]) } }] };
+  if (/^(?:mute|silence)(?: the)?(?: sound| volume| audio| mac| computer)?$/.test(t)) return { label: "Mute", steps: [{ cmd: "volume", args: { mute: true } }] };
+  if (/^unmute(?: the)?(?: sound| volume| audio| mac| computer)?$/.test(t)) return { label: "Unmute", steps: [{ cmd: "volume", args: { mute: false } }] };
+  // Tabs by position: "go to my second tab", "switch to the last tab" (cmd+1…8, cmd+9 is the last tab in Chrome and Safari)
+  if ((m = t.match(/^(?:go to|switch to|open|show|jump to)(?: the| my)? (first|1st|one|second|2nd|two|third|3rd|three|fourth|4th|four|fifth|5th|five|sixth|6th|six|seventh|7th|seven|eighth|8th|eight|last) tab$/))) {
+    return { label: `Go to the ${m[1]} tab`, steps: [{ cmd: "key", args: { combo: `cmd+${ORDINAL[m[1]]}` } }] };
+  }
+  if (/^(?:close|get rid of|kill|shut)(?: this| the| my)?(?: current)? tab$/.test(t)) return { label: "Close tab", steps: [{ cmd: "key", args: { combo: "cmd+w" } }] };
+  if (/^(?:reopen|bring back|restore|undo close)(?: the)?(?: last| closed| last closed)? tab$/.test(t)) return { label: "Reopen tab", steps: [{ cmd: "key", args: { combo: "cmd+shift+t" } }] };
+  if (/^(?:go )?back (?:a|one) page$|^(?:go to )?(?:the )?previous page$/.test(t)) return { label: "Back", steps: [{ cmd: "key", args: { combo: "cmd+[" } }] };
+  if (/^(?:go )?forward (?:a|one) page$|^(?:go to )?(?:the )?next page$/.test(t)) return { label: "Forward", steps: [{ cmd: "key", args: { combo: "cmd+]" } }] };
+  // Zoom: "make the text bigger", "make it smaller", "reset the zoom"
+  if ((m = t.match(/^(?:make |put )?(?:the )?(?:text|page|font|it|everything) (bigger|larger|smaller)$|^(?:make )?(bigger|larger|smaller)$/))) {
+    const big = /bigger|larger/.test(m[1] ?? m[2]);
+    return { label: big ? "Zoom in" : "Zoom out", steps: [{ cmd: "key", args: { combo: big ? "cmd+=" : "cmd+-" } }] };
+  }
+  if (/^(?:reset|clear)(?: the)? zoom$|^actual size$/.test(t)) return { label: "Reset zoom", steps: [{ cmd: "key", args: { combo: "cmd+0" } }] };
+  if (/^scroll (?:to the |all the way )?(?:top|up to the top)$/.test(t)) return { label: "Scroll to top", steps: [{ cmd: "key", args: { combo: "cmd+up" } }] };
+  if (/^scroll (?:to the |all the way )?(?:bottom|down to the bottom|end)$/.test(t)) return { label: "Scroll to bottom", steps: [{ cmd: "key", args: { combo: "cmd+down" } }] };
+  if (/^take a (?:screenshot|screen shot)(?: of the (?:whole )?screen)?$/.test(t)) return { label: "Screenshot to the desktop", steps: [{ cmd: "key", args: { combo: "cmd+shift+3" } }] };
+  // Apps: "fire up calculator", "bring up notes", "pull up safari", "bring safari to the front"
+  if ((m = t.match(/^(?:fire up|bring up|pull up|start up|boot up|load up) (?:the )?(.+?)(?: app| application)?$/)) || (m = t.match(/^get (?:the )?(.+?)(?: app| application)? (?:going|open|up|started|running)$/))
+    || (m = t.match(/^bring (?:the )?(.+?)(?: app| application)? (?:to the front|forward|up front)$/))) {
+    const app = m[1].trim();
+    if (app.split(" ").length <= 3 && !/\b(and|then|with|in|to|on|the|my|a|an|me|it|this|that|some|menu|window|tab)\b/.test(app)) return { label: `Open ${app}`, steps: [{ cmd: "open_app", args: { name: app } }] };
   }
   return null;
 }
