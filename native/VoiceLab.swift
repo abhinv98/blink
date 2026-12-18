@@ -40,7 +40,7 @@ func now() -> Double { Date().timeIntervalSince1970 * 1000 }
 var file: String?, outDir = NSTemporaryDirectory(), locales = ["en-US", "en-IN"], hints: [String] = []
 var prerollMs = 300, completeMs = 500, incompleteMs = 1500, maxMs = 30000
 var marginDb: Float = 10
-var minPeakDb: Float = -35, minSpeechMs = 300, fastMs = 250
+var minPeakDb: Float = -35, minSpeechMs = 300, fastMs = 350
 var asr = true
 do {
     var a = Array(CommandLine.arguments.dropFirst())
@@ -253,9 +253,11 @@ func startMic(_ why: String?) {
     engine = AVAudioEngine()
     let input = engine.inputNode, fmt = input.outputFormat(forBus: 0)
     guard fmt.sampleRate > 0, fmt.channelCount > 0 else { emit(["event": "error", "error": "the microphone isn't available"]); return }
-    let conv = converter(from: fmt)
-    input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { b, _ in
-        lastAudio = now(); let out = conv(b); taps += 1; inFrames += Int(b.frameLength); outFrames += out.count
+    // No format for the tap: macOS gives the bus's own, so a format that changes mid-restart can't make the tap throw.
+    var conv: ((AVAudioPCMBuffer) -> [Float])?, convFmt: AVAudioFormat?
+    input.installTap(onBus: 0, bufferSize: 2048, format: nil) { b, _ in
+        if convFmt != b.format { conv = converter(from: b.format); convFmt = b.format }
+        lastAudio = now(); let out = conv!(b); taps += 1; inFrames += Int(b.frameLength); outFrames += out.count
         lab.feed(out)
     }
     do { try engine.start() } catch { emit(["event": "error", "error": "can't start the microphone: \(error.localizedDescription)"]); return }

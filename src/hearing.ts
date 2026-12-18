@@ -45,7 +45,12 @@ export function intentOf(raw: string): string {
     return `${s.cmd}:${JSON.stringify(a)}`;
   }).join(" + ");
 }
-export const understood = (intent: string) => intent !== "model" && intent !== "nothing" && !intent.includes("?") && !intent.includes("(not installed)");
+export const understood = (intent: string) => intent !== "model" && intent !== "nothing" && !intent.includes("?") && !intent.includes("(not installed)") && !/^search:(for|the|a|on|about|me)?$/.test(intent);
+// Commands that are complete as soon as they're said. "Open Notes" and "search for" often go on ("…and type buy
+// milk", "…best pizza"), so those wait the usual time; so does anything ending on a word like "and", "for", "the".
+const ENDS = /^(key:|volume:|count_tabs|list_apps|list_profiles|quit_app:|profile[#:])/;
+const DANGLING = /\b(and|then|for|the|a|an|to|of|in|on|with|type|write|open|search|my|at|from|into|about|called|named)$/i;
+export const completeNow = (text: string) => { const i = intentOf(correct(text).text); return understood(i) && ENDS.test(i) && !DANGLING.test(clean(text)); };
 
 // Blink's own commands, the way people say them. A slot word ({n}, {app}) matches any word there.
 const COMMANDS = [

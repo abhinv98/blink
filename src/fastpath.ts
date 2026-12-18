@@ -103,7 +103,7 @@ export function fastPlan(raw: string): Plan | null {
   if (press) return { label: `Press “${press[1]}” ${press[2]}`, steps: [{ cmd: "press_text", args: { query: press[1] } }] };
 
   // "close all the tabs": the front browser window, all its tabs. Closing asks for your yes (the native check).
-  if (CLOSE_ALL_TABS.test(t.replace(CLOSE_ALL_TAIL, "").replace(/^(?:(?:now|ok|okay|so|and|then|yes)[, ]+)+/, "")) || /^(?:the )?tabs (?:that are |which are )?open,? close (?:them|it) all$/.test(t))
+  if (CLOSE_ALL_TABS.test(t.replace(CLOSE_ALL_TAIL, "").replace(/^(?:(?:now|no|naa|ok|okay|so|and|then|yes)[, ]+)+/, "")) || /^(?:the )?tabs (?:that are |which are )?open,? close (?:them|it) all$/.test(t))
     return { label: "Close all tabs in this window", steps: [{ cmd: "key", args: { combo: "cmd+shift+w" } }] };
   // "go to the twitch tab": switch to an open tab instead of opening anything
   let m = t.match(/^(?:go back to|back to|return to|go to|switch to|switch back to|open|show)(?: the| my)? (.+?) tab$/);

@@ -18,7 +18,7 @@ import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "../src/w
 import { chromeProfilesInOrder, installedApps, resolveApp } from "../src/names.ts";
 import { fastPlan } from "../src/fastpath.ts";
 import { isProfileCommand } from "../src/profiles.ts";
-import { choose, correct, intentOf, understood } from "../src/hearing.ts";
+import { choose, completeNow } from "../src/hearing.ts";
 
 const args = process.argv.slice(2);
 const opt = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
@@ -97,12 +97,12 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   if (e.event === "level") {
     silentSeconds = e.silentPct === 100 || e.peakDb < -50 ? silentSeconds + 1 : 0;
     if (e.peakDb > -45 && !heardSound) { heardSound = true; console.log(`\x1b[2m   (sound from the mic: ${e.peakDb} dB)\x1b[0m`); }
-    if (silentSeconds === 6) console.log(`   The mic isn't picking up a voice (loudest sound in the last 6 s: ${e.peakDb} dB; speech into a headset is usually -30 to -10 dB). If you're talking: check the earbuds aren't muted, then in System Settings → Sound → Input pick them again and watch the level bar move as you speak, or reconnect them. Then run this again.`);
+    if (silentSeconds === 6 && !heardSound) console.log(`   The mic isn't picking up a voice (loudest sound in the last 6 s: ${e.peakDb} dB; speech into a headset is usually -30 to -10 dB). If you're talking: check the earbuds aren't muted, then in System Settings → Sound → Input pick them again and watch the level bar move as you speak, or reconnect them. Then run this again.`);
   }
   if (e.event === "mic_restart") console.log(`\x1b[2m   (microphone restarted: ${e.reason}; now ${e.sampleRate} Hz)\x1b[0m`);
   if (e.event === "hold") process.stdout.write(`   … waiting (sentence looks unfinished${e.word ? `: "${e.word}"` : ""})\n`);
   // The words so far already make a complete command: the lab may end the sentence after a short pause.
-  if (e.event === "partial") { const fast = understood(intentOf(correct(e.text).text)); if (fast !== lastFast) { lab.stdin?.write(fast ? "fast\n" : "slow\n"); lastFast = fast; } }
+  if (e.event === "partial") { const fast = completeNow(e.text); if (fast !== lastFast) { lab.stdin?.write(fast ? "fast\n" : "slow\n"); lastFast = fast; } }
   if (e.event === "speech_start") lastFast = false;
   if (e.event === "ignored") process.stdout.write(`\x1b[2m   (ignored a quiet sound: ${e.peakDb} dB, ${e.speechMs} ms)\x1b[0m\n`);
   // More speech straight after an utterance is the rest of the same sentence (it was cut off): stay on this prompt.
