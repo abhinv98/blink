@@ -13,3 +13,7 @@ swiftc -O -swift-version 5 native/VoiceLab.swift -o bin/voicelab -framework AVFo
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/Info.plist
 codesign --force --sign - --identifier dev.blink.voicelab bin/voicelab 2>/dev/null || true
 echo "built bin/voicelab"
+swiftc -O -swift-version 5 native/Transcribe26.swift -o bin/transcribe26 -framework AVFoundation -framework Speech \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/Info.plist
+codesign --force --sign - --identifier dev.blink.voicelab bin/transcribe26 2>/dev/null || true
+echo "built bin/transcribe26"
