@@ -14,14 +14,14 @@ import { totalmem, homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
-import { PROVIDERS, PROVIDER_IDS, isLocalProvider } from "./providers/registry.ts";
+import { PROVIDERS, PROVIDER_IDS, isLocalProvider, isLocalTarget } from "./providers/registry.ts";
 import { getProvider } from "./providers/index.ts";
 import { hasKey, keySource, saveKey, deleteKey, plausibleKey } from "./providers/keys.ts";
 import { eligible, recommend, saveProbe } from "./providers/capabilities.ts";
-import { readLedger, spent, startOfDay, startOfMonth, limits, priceFor } from "./providers/usage.ts";
+import { readLedger, spent, startOfDay, startOfMonth, limits, priceFor, canSpend, worstCase, costOf, recordUsage } from "./providers/usage.ts";
 import { route, MODES, type Tier } from "./providers/router.ts";
 import { loadIntelligence, Brains } from "./intelligence.ts";
-import { SETTINGS, checkSetting, readSettings, writeSettings } from "./settings.ts";
+import { SETTINGS, SECRET, checkSetting, readSettings, writeSettings } from "./settings.ts";
 import { CONFIG_FILE } from "./config.ts";
 import { detect, connectChatGPT, connectClaude } from "./connect.ts";
 import { ollamaInstalled } from "./providers/ollama.ts";
@@ -94,10 +94,20 @@ export async function models(id?: ProviderId, opts: { all?: boolean } = {}) {
 // One tiny request that needs a tool call. Free for local models; a fraction of a cent on paid ones.
 export async function probe(id: ProviderId, model: string): Promise<{ tools: boolean; ms: number; note: string }> {
   const t = performance.now();
+  // A probe of a local provider must run on this Mac (an Ollama cloud model would be a cloud request), and a paid
+  // probe goes through the spending limits and the ledger like any other request.
+  const local = isLocalTarget(id, model);
+  if (!local) {
+    const est = worstCase(id, model, 200, 120, false);
+    const ok = canSpend({ provider: id, model, local: false, taskSoFar: 0, estimate: est });
+    if (!ok.ok) return { tools: false, ms: 0, note: `not sent: ${ok.reason}` };
+  }
   try {
-    const r = await getProvider(id).chat({ model, maxTokens: 120, timeoutMs: 60000,
+    const r = await getProvider(id).chat({ model, maxTokens: 120, timeoutMs: 60000, requireLocal: isLocalProvider(id),
       messages: [{ role: "system", content: "You test tool calling. Always answer by calling the tool." }, { role: "user", content: "Call report_ready with ok set to true." }],
       tools: [{ name: "report_ready", description: "Report that you are ready", parameters: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] } }] });
+    const c = costOf(id, model, r.usage, local);
+    recordUsage({ ts: new Date().toISOString(), provider: id, model, local, tier: "probe", calls: 1, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, usd: c.usd, costSource: c.source, ms: r.ms, ok: true });
     const call = r.toolCalls.find((c) => c.name === "report_ready");
     const res = { tools: !!call, ms: Math.round(performance.now() - t), note: call ? `tool call in ${r.ms} ms (first token ${r.ttftMs ?? "?"} ms)` : r.invalidToolCalls.length ? `invalid tool call: ${r.invalidToolCalls[0].error}` : `answered without the tool: "${r.text.slice(0, 60)}"` };
     saveProbe(id, model, { tools: res.tools, at: new Date().toISOString(), ms: res.ms, note: res.note });
@@ -217,8 +227,12 @@ export function config(args: string[]) {
     return 0;
   }
   if (!key) { console.log("Which setting? blink config list shows them."); return 1; }
-  if (sub === "get") { console.log(values[key] ?? process.env[key] ?? ""); return 0; }
-  if (sub === "unset") { delete values[key]; writeSettings(values); console.log(`${key} unset.`); return 0; }
+  if (sub === "get") {
+    if (SECRET.test(key)) { console.log("Keys aren't shown here: blink keys list says where each one is stored."); return 1; }
+    if (!SETTINGS[key]) { console.log(`Unknown setting ${key}. blink config list shows them.`); return 1; }
+    console.log(values[key] ?? process.env[key] ?? ""); return 0;
+  }
+  if (sub === "unset") { if (!(key in values)) { console.log(`${key} isn't set in ${CONFIG_FILE}.`); return 0; } delete values[key]; writeSettings(values); console.log(`${key} unset.`); return 0; }
   if (sub === "set") {
     const value = rest.join(" ");
     const err = checkSetting(key, value);

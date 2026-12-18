@@ -56,9 +56,10 @@ export async function runModelTask(o: {
   const first = s;
 
   // One more try at most: a stronger tier when the model gave up, the next provider when this one failed. Never after a
-  // stop, a block, a limit, an approved action, or an action whose outcome is unknown, anywhere in the task.
+  // stop, a block, a limit, an approved action, an action whose outcome is unknown, or anything that changed the Mac
+  // (typing, keys, presses, scripts, new pages), anywhere in the task: a second model can't be sure what's done.
   const gaveUp = s.ok && GAVE_UP.test(s.result ?? "");
-  const retryable = !task.cancelled && !task.declined && safeToRetry(s) && !task.uncertain && task.approvedActions === 0 && !s.limit;
+  const retryable = !task.cancelled && !task.declined && safeToRetry(s) && !task.uncertain && task.approvedActions === 0 && !s.limit && !task.changed;
   if (retryable && (gaveUp || s.providerError)) {
     const nextTier: Tier = gaveUp && o.tier === "fast" ? "smart" : o.tier;
     const next = brains.decide(nextTier, [cand], origin()).candidates[0];

@@ -70,13 +70,14 @@ export class OpenAICompatibleProvider implements Provider {
     else if (q.reasoningEffort && req.reasoning && req.reasoning !== "off") body.reasoning_effort = req.reasoning;
     const ex = await exchange(`${this.base}/chat/completions`, { method: "POST", headers: this.headers(), body: JSON.stringify(body), signal: req.signal, timeoutMs: req.timeoutMs ?? 120000, idleMs: 60000 });
 
-    let text = "", reasoning = "", ttftMs: number | undefined, finishReason: string | undefined;
+    let text = "", reasoning = "", ttftMs: number | undefined, finishReason: string | undefined, done = false;
     const usage: Usage = {};
     const parts = new Map<number, { id?: string; name: string; args: string; extra?: Record<string, unknown> }>();
     for await (const line of ex.lines()) {
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
+      if (data === "[DONE]") { done = true; continue; }
+      if (!data) continue;
       let chunk: Record<string, any>;
       try { chunk = JSON.parse(data); } catch { throw new ProviderError("protocol", `${this.label} sent an unreadable stream event`); }
       if (chunk.error) throw new ProviderError("server", `${this.label}: ${String(chunk.error.message ?? chunk.error).slice(0, 240)}`);
@@ -100,10 +101,14 @@ export class OpenAICompatibleProvider implements Provider {
         if (choice.finish_reason) finishReason = choice.finish_reason;
       }
     }
+    // A stream that stopped with neither a finish reason nor [DONE] was cut off: tool calls that look complete may be
+    // missing later ones, so nothing from it runs. Transport errors are retried once.
+    if (!done && !finishReason) throw new ProviderError("network", `${this.label}'s stream ended before the reply was complete`);
     // The stream is over: only now do tool calls become real, and only those whose arguments are a JSON object.
+    const callBase = `${Date.now().toString(36)}${(replySeq++).toString(36)}`; // ids for servers that send none: unique across replies, so none is mistaken for one that already ran
     const toolCalls: ToolCall[] = [], invalid: InvalidToolCall[] = [];
     for (const [i, p] of [...parts.entries()].sort((a, b) => a[0] - b[0])) {
-      const id = p.id ?? `call_${i + 1}`;
+      const id = p.id ?? `call_${callBase}_${i + 1}`;
       if (!p.name) { invalid.push({ id, name: "", raw: p.args.slice(0, 300), error: "tool call without a name" }); continue; }
       let args: unknown;
       try { args = p.args.trim() ? JSON.parse(p.args) : {}; }
@@ -115,6 +120,7 @@ export class OpenAICompatibleProvider implements Provider {
   }
 }
 
+let replySeq = 0;
 const isLocalUrl = (u: string) => { try { const h = new URL(u).hostname; return h === "localhost" || h === "::1" || h === "[::1]" || /^127\./.test(h); } catch { return false; } };
 
 function readUsage(u: Record<string, any>, out: Usage) {

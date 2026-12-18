@@ -76,11 +76,20 @@ test("a v0.2.0 Claude setup keeps Haiku, Sonnet and its screenshots; local is us
   try {
     for (const k of ["BLINK_INTELLIGENCE_MODE", "BLINK_MODEL", "BLINK_SMART_MODEL", "BLINK_CLOUD_SCREENSHOTS"]) delete process.env[k];
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-legacy";
+    const { keySource } = await import("../src/config.ts");
+    // A v0.2.0 setup kept its key in the Keychain (or Blink's .env).
+    keySource.anthropic = "keychain";
     const legacy = await loadIntelligence();
     assert.equal(legacy.source, "legacy-claude");
     assert.deepEqual([legacy.cfg.mode, legacy.cfg.cloud.fast?.model, legacy.cfg.cloud.smart?.model, legacy.cfg.cloudScreenshots, legacy.cfg.fallback], ["performance", "claude-haiku-5-5", "claude-sonnet-5-5", true, "never"]);
-    delete process.env.ANTHROPIC_API_KEY;
+    // A key that is only in the shell (set for another tool) doesn't turn on paid Claude with screenshots.
+    keySource.anthropic = "shell";
     process.env.BLINK_OLLAMA_URL = "http://127.0.0.1:9"; // nothing there
+    const shellOnly = await loadIntelligence();
+    assert.notEqual(shellOnly.source, "legacy-claude");
+    assert.equal(shellOnly.cfg.cloudScreenshots, false);
+    delete process.env.ANTHROPIC_API_KEY;
+    keySource.anthropic = undefined;
     const none = await loadIntelligence();
     assert.equal(none.source, "none");
     assert.equal(none.cfg.mode, "native");
@@ -174,4 +183,15 @@ test("what counts as local: loopback only; a custom server only when you say so;
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   }
+});
+
+test("Economy with no local model set up still asks before the paid model; with fallback off it refuses", () => {
+  const cfg: RouterConfig = { mode: "economy", local: {}, cloud: { fast: { provider: "openai", model: "gpt-6-luna", local: false } }, custom: {}, fallback: "ask", cloudScreenshots: false };
+  const ok = { ok: true };
+  const env: RouteEnv = { available: () => ok, budget: () => ok, memory: () => ok };
+  const d = route("fast", cfg, env);
+  assert.equal(d.candidates[0]?.provider, "openai");
+  assert.equal(d.candidates[0]?.upgrade, true, "a paid model in Economy is a fallback: it needs a yes");
+  assert.equal(route("fast", { ...cfg, fallback: "never" }, env).candidates.length, 0);
+  assert.equal(route("fast", { ...cfg, fallback: "auto" }, env).candidates[0]?.upgrade, true, "auto approves it later, in runModelTask");
 });

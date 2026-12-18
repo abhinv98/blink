@@ -58,7 +58,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     baseUrl: () => env("BLINK_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
     keyUrl: "https://aistudio.google.com/apikey", docsUrl: "https://aistudio.google.com/docs/openai",
     suggested: { fast: "gemini-3.5-flash-lite", smart: "gemini-3.8-flash", vision: "gemini-3.8-flash" },
-    quirks: { extraContentEcho: true, reasoningEffort: true },
+    // Token counts in the stream: without them a priced call would have no cost (Google's OpenAI-compatibility docs send this).
+    quirks: { extraContentEcho: true, reasoningEffort: true, streamUsage: true },
     blurb: "Gemini through Google's OpenAI-compatible endpoint. Free tier or pay per use.",
   },
   deepseek: {

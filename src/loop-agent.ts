@@ -188,10 +188,16 @@ export class LoopAgent extends Agent {
         if (remainingMs() <= 0) { st.limit = `took longer than ${lim.maxSeconds} s`; break; }
         const health = available(this.llm.id);
         if (!health.ok) { st.providerError = { kind: "unavailable", message: `${this.llm.label} is ${health.reason}` }; break; }
-        const estimate = worstCase(this.llm.id, this.model, approxTokens(messages), MAX_OUTPUT, local);
-        const spend = canSpend({ provider: this.llm.id, model: this.model, local, taskSoFar: task.spend.usd, estimate });
+        // The tool definitions and any screenshot are part of every request's input too.
+        const estimate = worstCase(this.llm.id, this.model, approxTokens(messages) + Math.ceil(JSON.stringify(specs).length / 3.5), MAX_OUTPUT, local);
+        // In-flight requests of this task (helpers running at once) count against its limit, not only finished ones.
+        const spend = canSpend({ provider: this.llm.id, model: this.model, local, taskSoFar: task.spend.usd + task.spend.inflight, estimate });
         if (!spend.ok) { st.limit = spend.reason; break; }
-        const release = local ? () => {} : reserve(estimate);
+        const held = local ? 0 : estimate ?? 0;
+        task.spend.inflight += held;
+        const unreserve = local ? () => {} : reserve(estimate);
+        let released = false;
+        const release = () => { if (released) return; released = true; task.spend.inflight -= held; unreserve(); };
         const at = performance.now();
         let res;
         try {
@@ -215,7 +221,9 @@ export class LoopAgent extends Agent {
           break;
         }
         // Every finished call is in the ledger at once, so daily and monthly limits see it before the next one.
-        const c = costOf(this.llm.id, this.model, res.usage, local);
+        let c = costOf(this.llm.id, this.model, res.usage, local);
+        // A priced model that didn't report its tokens is charged the worst case, never nothing.
+        if (c.usd === null && estimate !== null && !local) c = { usd: estimate, source: "worst-case-estimate" };
         recordUsage({ ts: new Date().toISOString(), provider: this.llm.id, model: this.model, local, tier: smart ? "smart" : "fast", calls: 1,
           inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, usd: c.usd, costSource: c.source, ms: res.ms, ok: true });
         release();
@@ -332,7 +340,9 @@ export function recoverTextCall(text: string, names: string[], noArgs: (name: st
   if (typeof o.name !== "string" || !names.includes(o.name) || !args || typeof args !== "object" || Array.isArray(args)) return null;
   return { name: o.name, arguments: args as Record<string, unknown> };
 }
-const approxTokens = (m: ChatMessage[]) => Math.ceil(m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length : 1500), 0) / 3.5);
+// About 1,600 tokens per screenshot (a large window image), 3.5 characters per token for text.
+const approxTokens = (m: ChatMessage[]) => Math.ceil(m.reduce((n, x) => n + (typeof x.content === "string" ? x.content.length
+  : x.content.reduce((k, p) => k + (p.type === "text" ? p.text.length : 1600 * 3.5), 0)), 0) / 3.5);
 // Tool output for the model: text as-is, images described (they follow in a user message for models that can see).
 function toolText(r: ToolResult): string {
   const parts = r.content.map((p) => (p.type === "text" ? p.text : "[screenshot attached below]"));

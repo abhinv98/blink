@@ -23,10 +23,10 @@ import type { Brains } from "../src/intelligence.ts";
 import type { Candidate } from "../src/providers/router.ts";
 
 type Step = (req: ChatRequest) => Partial<ChatResult> | Error;
-function scripted(steps: Step[]) {
+function scripted(steps: Step[], id: Provider["id"] = "ollama") {
   const requests: ChatRequest[] = [];
   const p: Provider = {
-    id: "ollama", label: "Scripted", local: true, configured: () => true, health: async () => ({ ok: true, ms: 0 }),
+    id, label: "Scripted", local: true, configured: () => true, health: async () => ({ ok: true, ms: 0 }),
     // Large enough for the full tool set (smaller local models get intent mode and flat tools).
     listModels: async () => ["m", "m0", "m1"].map((id) => ({ provider: "ollama" as const, id, local: true, sizeBytes: 9e9, capabilities: { tools: true, vision: false } })),
     async chat(req) {
@@ -80,17 +80,46 @@ test("a later attempt can't repeat typing, keys, presses or scripts; bringing an
   assert.ok(!("refused" in t.begin("type", "", { text: "and eggs" })), "a different action is still allowed");
 });
 
-test("the provider dies after typing: the fallback's repeat of the same typing is refused, nothing is typed twice", async () => {
+test("the provider dies after typing: no fallback runs, so nothing is typed twice; before any action, it does", async () => {
   const { native, calls } = fakeNative();
   const first = scripted([() => doCall([{ action: "open_app", name: "Notes" }, { action: "type", text: "buy milk" }]), () => net(), () => net()]);
-  const second = scripted([() => doCall([{ action: "open_app", name: "Notes" }, { action: "type", text: "buy milk" }], "x1"), () => ({ text: "Already there." })]);
+  const second = scripted([() => doCall([{ action: "type", text: "buy milk" }], "x1"), () => ({ text: "Done." })], "lmstudio");
   const a = new LoopAgent(native, focus, { provider: first.p, models: { fast: "m0" } });
   const b = new LoopAgent(native, focus, { provider: second.p, models: { fast: "m1" } });
   const task = new Task("get notes up and jot down buy milk");
   const mr = await run(brainsOf([a, b]), task, task.userCommand);
-  assert.equal(mr.attempts.length, 2, "the fallback ran");
+  assert.equal(mr.attempts.length, 1, "no fallback after something changed");
+  assert.equal(second.requests.length, 0);
   assert.equal(acted(calls, "type"), 1, "typed once");
-  assert.ok(task.summary().includes("type"), "the fallback is told what was already done");
+  // Control: a provider that fails before doing anything does fall back (a different provider, so health allows it).
+  const c = fakeNative();
+  const dead = scripted([() => net(), () => net()]);
+  const live = scripted([() => doCall([{ action: "type", text: "buy milk" }], "y1"), () => ({ text: "Done." })], "lmstudio");
+  const t2 = new Task("get notes up and jot down buy milk");
+  const mr2 = await run(brainsOf([new LoopAgent(c.native, focus, { provider: dead.p, models: { fast: "m0" } }), new LoopAgent(c.native, focus, { provider: live.p, models: { fast: "m1" } })]), t2, t2.userCommand);
+  assert.equal(mr2.attempts.length, 2);
+  assert.ok(live.requests.length > 0, "the fallback really ran");
+  assert.equal(acted(c.calls, "type"), 1);
+});
+
+test("an approved action that times out stays uncertain: nothing repeats it", async () => {
+  const { checkedCall } = await import("../src/safety.ts");
+  let n = 0;
+  const r = await checkedCall(async (cmd, args) => {
+    n++;
+    if (cmd === "cancel_approval") return { id: n, ok: true, ms: 0 };
+    if (!args.approval) return { id: n, ok: false, ms: 0, safety: "confirm", challenge: "t1", question: "Send?" };
+    return { id: n, ok: false, ms: 15000, error: "press timed out", uncertain: true };
+  }, "press", { ref: "send" }, async () => "yes");
+  assert.equal(r.uncertain, true);
+  assert.match(String(r.error), /may have happened/);
+  const t = new Task("send it");
+  t.attempt("ollama", "m", "fast");
+  const rec = t.begin("press", "send", { ref: "send" });
+  assert.ok(!("refused" in rec));
+  t.finish(rec, r);
+  assert.equal(t.uncertain, true);
+  assert.ok("refused" in t.begin("press", "send", { ref: "send2" }), "nothing else runs");
 });
 
 test("an action that timed out after it was sent blocks everything after it, with no retry or fallback", async () => {

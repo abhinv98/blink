@@ -3,7 +3,7 @@
 // sequence of steps per model call, so a command usually costs one round trip instead of one per click.
 import { query, createSdkMcpServer, type SDKUserMessage, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { defineTool, toSdkTool, type BlinkTool, type ToolGroup } from "./tools.ts";
-import { recordUsage, costOf, canSpend, limits, type CostSource } from "./providers/usage.ts";
+import { recordUsage, costOf, canSpend, limits, hold, type CostSource } from "./providers/usage.ts";
 import { redact } from "./providers/types.ts";
 import { checkStep, fenced, type Origin } from "./policy.ts";
 import { Task } from "./task.ts";
@@ -276,7 +276,7 @@ export class Agent {
   pending: SDKUserMessage[] = [];
   wake: (() => void) | null = null;
   busy = false;
-  warming = true;
+  warming = false; // true only while a warm-up request runs: every limit and record applies otherwise
   stats: TurnStats = newStats();
   finishTurn: ((s: TurnStats) => void) | null = null;
   onActionsDone: (s: TurnStats) => void = () => {};
@@ -308,7 +308,7 @@ export class Agent {
   cancelled = false; // set by stop: nothing more is dispatched for this turn
   provider = "anthropic";
   engine = "claude-agent-sdk";
-  cloudScreenshots = true; // false: the look, click, drag and handwrite tools are not offered, so no screenshot leaves the Mac
+  cloudScreenshots = false; // true only when settings allow it: then look, click, drag and handwrite are offered, and screenshots go to the model
   failed?: string; // the session can't be restarted; requests fail at once with this reason
   private restarts: number[] = [];
   private turnTimer?: ReturnType<typeof setTimeout>;
@@ -389,7 +389,7 @@ export class Agent {
   }
 
   // A helper of the same kind as this agent (a Claude session here; LoopAgent overrides it).
-  protected makeHelper(name: string, app: string): Agent { return new Agent(this.native, this.focus, { name, app }); }
+  protected makeHelper(name: string, app: string): Agent { const h = new Agent(this.native, this.focus, { name, app }); h.cloudScreenshots = this.cloudScreenshots; return h; }
 
   // A helper agent with its own session, working only in one app.
   private helper(app: string) {
@@ -615,7 +615,10 @@ export class Agent {
         { items: z.array(z.object({ ref: z.string(), label: z.string().optional() })).min(1) },
         async ({ items }) => { this.mark(`highlight ${items.length}`); return text(await this.traced("highlight", "", () => this.native.call("highlight", { items }))); }),
       defineTool("switch_tab", "Switch to an already-open browser tab whose title matches the words given.", { query: z.string(), app },
-        async (a) => { this.mark(`switch_tab ${a.query}`); return text(await this.traced("switch_tab", a.query, () => this.native.call("switch_tab", { ...a, agent: "claude" }))); }),
+        async (a) => {
+          const no = await this.refuse("switch_tab", a.app, { query: a.query }); if (no) return no;
+          this.mark(`switch_tab ${a.query}`); return text(await this.traced("switch_tab", a.query, () => this.native.call("switch_tab", { ...a, agent: "claude" })));
+        }),
       defineTool("find_text", "Find text anywhere in an app's front window (e.g. a sender, a button label, a word in a chat or page), scroll the first match into view if needed, and draw a box around every match on screen. Returns the matches.",
         { query: z.string(), app, label: z.string().optional().describe("short label shown on the boxes") },
         async (a) => {
@@ -687,6 +690,8 @@ export class Agent {
           const no = await this.refuse("mouse", app); if (no) return no;
           const a = this.toScreen(app, from[0], from[1]), b = this.toScreen(app, to[0], to[1]);
           if (!a || !b) return text("look at the app first");
+          // A drag that ends where it starts is a click, without the checks a click gets.
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 6) return text({ ok: false, error: "That's a click, not a drag: use click." });
           if (DRY) return text({ ok: true, dry: true });
           this.stats.steps++;
           this.native.hud(this.label("Drag"), "agent");
@@ -849,8 +854,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   // for the prompt itself (counted against that task like any other call).
   async warm(): Promise<number> {
     const t = performance.now();
-    if (paidWarmupAllowed(this.model)) await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready", {}, false, true);
-    this.warming = false;
+    if (paidWarmupAllowed(this.model)) {
+      this.warming = true;
+      try { await this.send("Warm-up, not a command. Do not call any tool. Reply with: ready", {}, false, true); } finally { this.warming = false; }
+    }
     return performance.now() - t;
   }
 
@@ -944,6 +951,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           st.tokens = { input: this.turnTokens.input, output: this.turnTokens.output };
           const own = total >= this.costSoFarBefore ? total - this.costSoFarBefore : total;
           // The task's spend includes this engine's calls, so a fallback or helper after it sees the whole cost.
+          this.settleHold();
           if (!this.warming && this.task) { this.task.spend.usd += own; this.task.spend.calls += st.modelCalls; }
           recordUsage({ ts: new Date().toISOString(), provider: "anthropic", model: this.model, local: false, tier: this.warming ? "warmup" : undefined,
             calls: st.modelCalls, inputTokens: st.tokens.input, outputTokens: st.tokens.output, usd: own, costSource: "sdk-reported", ms: Math.round(performance.now() - this.sentAt), ok: st.ok });
@@ -954,6 +962,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         }
       }
     } catch (err) {
+      this.settleHold();
       if (q !== this.q || this.closed) return;
       this.busy = false;
       clearTimeout(this.turnTimer);
@@ -1008,15 +1017,21 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   // Model-call, time and cost limits, counted for the whole task (earlier attempts, other providers, helpers):
   // crossing one interrupts the turn. The SDK runs its own loop, so this is checked as each call streams in; one
   // call can overshoot by its own cost (documented in docs/providers.md).
+  private turnHold = hold();
+  private turnHeld = 0;
+  private settleHold() { if (this.task) this.task.spend.inflight -= this.turnHeld; this.turnHeld = 0; this.turnHold.release(); }
   private checkLimits() {
     const lim = limits(), st = this.stats;
     if (st.limit || !this.busy) return;
-    const before = this.task?.spend ?? { usd: 0, calls: 0, unknownCalls: 0 };
+    const before = this.task?.spend ?? { usd: 0, calls: 0, unknownCalls: 0, inflight: 0 };
     if (before.calls + st.modelCalls > lim.maxCalls) st.limit = `more than ${lim.maxCalls} model calls`;
     else if (this.task && performance.now() - this.task.startedAt > lim.maxSeconds * 1000) st.limit = `took longer than ${lim.maxSeconds} s`;
     else {
       const est = costOf("anthropic", this.model, { inputTokens: this.turnTokens.input, outputTokens: this.turnTokens.output, cachedInputTokens: this.turnTokens.cached }, false).usd;
-      const ok = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: before.usd + (est ?? 0), estimate: est === null ? null : 0, lim });
+      // This turn's cost so far is held against the task (so helpers running at once see it) and against today's and
+      // this month's limits, until the SDK reports the real cost.
+      if (est !== null) { if (this.task) this.task.spend.inflight += est - this.turnHeld; this.turnHeld = est; this.turnHold.set(est); }
+      const ok = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: before.usd + before.inflight, estimate: est === null ? null : 0, lim });
       if (!ok.ok) st.limit = ok.reason;
     }
     if (st.limit) { this.preview = null; void this.q.interrupt().catch(() => {}); }

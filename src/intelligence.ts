@@ -2,9 +2,11 @@
 // v0.2.0 Claude setups working exactly as before, finds a local Ollama model when nothing is configured, and
 // owns one engine per provider (the Claude Agent SDK session, or a LoopAgent for everything else).
 import { PROVIDERS, PROVIDER_IDS, isLocalProvider, isLocalTarget } from "./providers/registry.ts";
-import { route, parseTarget, type Decision, type Fallback, type Mode, type Origin, type RouteEnv, type RouterConfig, type Target, type Tier } from "./providers/router.ts";
+import { route, parseTarget, type Candidate, type Decision, type Fallback, type Mode, type Origin, type RouteEnv, type RouterConfig, type Target, type Tier } from "./providers/router.ts";
 import { getProvider } from "./providers/index.ts";
 import { hasKey } from "./providers/keys.ts";
+import { keySource } from "./config.ts";
+export const legacyClaudeSetup = () => keySource.anthropic === "dotenv" || keySource.anthropic === "keychain";
 import { available } from "./providers/health.ts";
 import { canSpend, worstCase } from "./providers/usage.ts";
 import { eligible } from "./providers/capabilities.ts";
@@ -48,8 +50,9 @@ export async function loadIntelligence(opts: { noAgent?: boolean } = {}): Promis
   const mode = e.BLINK_INTELLIGENCE_MODE as Mode | undefined;
 
   // No mode chosen yet: a v0.2.0 Claude setup keeps its behaviour (Haiku, Sonnet when needed, screenshots allowed).
+  // That means a key where v0.2.0 kept it (Blink's .env or the Keychain), not one that is only in your shell.
   if (!mode || !MODES.includes(mode)) {
-    if (hasKey("anthropic")) {
+    if (hasKey("anthropic") && legacyClaudeSetup()) {
       cfg.mode = "performance";
       cfg.cloud = { fast: target("anthropic", e.BLINK_MODEL || FAST_MODEL), smart: target("anthropic", e.BLINK_SMART_MODEL || SMART_MODEL), vision: target("anthropic", e.BLINK_SMART_MODEL || SMART_MODEL) };
       cfg.cloudScreenshots = e.BLINK_CLOUD_SCREENSHOTS !== "0";
@@ -168,7 +171,7 @@ export class Brains {
   async interruptAll() { await Promise.all(this.all().map((a) => a.interrupt())); }
 
   // What a fresh command would use, for the start-up banner and warming.
-  primary(): Target | undefined { return route("fast", this.cfg, this.env()).candidates[0]; }
+  primary(): Candidate | undefined { return route("fast", this.cfg, this.env()).candidates[0]; }
   describe(): string {
     const c = this.cfg;
     if (c.mode === "native") return "native commands only";

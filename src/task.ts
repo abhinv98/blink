@@ -34,7 +34,7 @@ export class Task {
   cancelReason?: string;
   attempts: Attempt[] = [];
   actions: ActionRecord[] = [];
-  spend = { usd: 0, unknownCalls: 0, calls: 0 }; // every model call of every attempt and helper
+  spend = { usd: 0, unknownCalls: 0, calls: 0, inflight: 0 }; // every model call of every attempt and helper; inflight: reserved for calls still running
   toolCalls = new Set<string>(); // tool-call IDs that already ran: a repeated response can't run one again
   private ctl = new AbortController();
   get signal() { return this.ctl.signal; }
@@ -59,6 +59,9 @@ export class Task {
   // An earlier action may or may not have happened: nothing else may act in this task.
   get uncertain() { return this.actions.some((a) => a.status === "unknown"); }
   get approvedActions() { return this.actions.filter((a) => a.approval === "approved").length; }
+  // Something on the Mac changed (beyond bringing an app or tab forward). A retry or another provider can't tell a
+  // button it pressed by ref from a fresh one, so nothing retries after this.
+  get changed() { return this.actions.some((a) => (a.status === "dispatched" || a.status === "verified_success") && !REPEATABLE.has(a.action)); }
 
   // Before dispatch: refuses a stopped task, a task with an unknown outcome, a tool call that already ran, and a
   // later attempt (a retry or another provider) repeating an action the user approved in an earlier one. Within one

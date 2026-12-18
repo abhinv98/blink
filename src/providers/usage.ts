@@ -65,7 +65,7 @@ export function priceFor(provider: ProviderId, model: string, at = new Date()): 
   return null;
 }
 
-export type CostSource = "local" | "provider-reported" | "sdk-reported" | "list-price-estimate" | "user-price-estimate" | "unknown";
+export type CostSource = "local" | "provider-reported" | "sdk-reported" | "list-price-estimate" | "user-price-estimate" | "worst-case-estimate" | "unknown";
 export type Cost = { usd: number | null; source: CostSource };
 
 export function costOf(provider: ProviderId, model: string, usage: Usage, local: boolean, at = new Date()): Cost {
@@ -120,6 +120,11 @@ export function reserve(usd: number | null): () => void {
   return () => { if (!released) { released = true; inFlight -= amount; } };
 }
 export const reserved = () => inFlight;
+// A running amount that changes as a turn goes on (the Claude engine's cost so far), held against every limit.
+export function hold(): { set(usd: number): void; release(): void } {
+  let cur = 0;
+  return { set(usd) { inFlight += usd - cur; cur = usd; }, release() { inFlight -= cur; cur = 0; } };
+}
 export const resetLedgerCache = () => { cache = null; };
 
 export function spent(since: Date, entries = readLedger()): { usd: number; unknown: number } {

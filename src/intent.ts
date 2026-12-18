@@ -56,6 +56,18 @@ const REPEAT = /\b(twice|thrice|again|(\d+|two|three|four|five|a few|several) ti
 // Typing needs the user to have asked for typing, outside the words to type: "send this message" is not dictation.
 const TYPE_CUE = /\b(type|write|enter|jot|put|add|note|dictate|fill in|say)\b/i;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// "go to my bank" names the user's bank, not bank.com; "open my notes" is the tool loop's call.
+const possessive = (value: string, said: string) => words(value).some((w) => new RegExp(`\\bmy\\s+${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(said));
+// Every part of a host must be the user's words ("github.com.evil-login.ru" has parts nobody said), apart from the
+// top-level domain and a few standard prefixes.
+const hostSaid = (host: string, said: string) => {
+  const labels = host.toLowerCase().replace(/^www\./, "").split(".");
+  if (labels.length < 2) return false;
+  if (said.toLowerCase().replace(/\s+dot\s+/g, ".").includes(host.toLowerCase().replace(/^www\./, ""))) return true;
+  return labels.slice(0, -1).filter((l) => !["en", "m", "mobile", "www"].includes(l)).every((l) => grounded(l, said));
+};
+// The words after "type"/"write": typed text has to come from there, and can't carry another instruction with it.
+const SECOND_ACTION = /\b(and|then|,)\s*(then\s+)?(send|press|hit|save|submit|enter|click|post|close|delete|search|open)\b/i;
 const without = (said: string, values: string[]) => values.reduce((t, v) => (v ? t.replace(new RegExp(escapeRe(v), "i"), " ") : t), said);
 
 export type Grounding = { ok: true; plan: Plan } | { ok: false; reason: string; handOff: boolean };
@@ -80,14 +92,16 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
     switch (st.action) {
       case "open_app": case "quit_app": {
         if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        if (possessive(v, said)) return { ok: false, reason: `"my ${v}" isn't an app or site name`, handOff: true };
         const url = st.action === "open_app" ? siteUrl(v) : null; // "watch youtube" means the site, not an app
         if (url) site = v;
         out.push(url ? { cmd: "open_url", args: { url } } : { cmd: st.action, args: { name: v } });
         break;
       }
       case "open_url": {
-        const host = v.replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
-        if (!host.includes(".") || !grounded(host.replace(/^www\./, "").split(".")[0], said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        const host = v.replace(/^https?:\/\//i, "").split(/[/?#:]/)[0];
+        if (!host.includes(".") || !hostSaid(host, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        if (possessive(host.split(".")[0], said)) return { ok: false, reason: `"my ${host.split(".")[0]}" isn't a site name`, handOff: true };
         out.push({ cmd: "open_url", args: { url: /^https?:\/\//i.test(v) ? v : `https://${v}` } });
         break;
       }
@@ -105,6 +119,9 @@ export function ground(said: string, steps: IntentStep[]): Grounding {
         // Only text the user dictated, word for word.
         if (!v || !s0.includes(v.toLowerCase())) return { ok: false, reason: "typed text must be the user's own words", handOff: true };
         if (!TYPE_CUE.test(without(said, [v]))) return { ok: false, reason: "typing wasn't asked for", handOff: true };
+        { const cue = said.match(TYPE_CUE); const tail = cue ? said.slice((cue.index ?? 0) + cue[0].length).toLowerCase() : "";
+          if (!tail.includes(v.toLowerCase())) return { ok: false, reason: "typed text must come after the word asking for it", handOff: true }; }
+        if (SECOND_ACTION.test(v)) return { ok: false, reason: "typed text includes another instruction", handOff: true };
         out.push({ cmd: "type", args: { text: v } });
         break;
       case "volume_up": case "volume_down": out.push({ cmd: "volume", args: { change: st.action === "volume_up" ? 10 : -10 } }); break;

@@ -1,7 +1,8 @@
 // `npm run setup`: checks the Mac, builds the native helper, then asks how Blink should think (local, a cloud
 // provider with your own key, or no model at all), how it may spend and what may leave the Mac. Settings go to
 // ~/.blink/config.json, keys to the Keychain. Run it again any time; `blink config` changes single settings.
-import { BLINK_HOME, CONFIG_FILE, PTT_KEYS, readConfig } from "./config.ts";
+import { BLINK_HOME, CONFIG_FILE, PTT_KEYS, readConfig, ROOT } from "./config.ts";
+import { legacyClaudeSetup } from "./intelligence.ts";
 import { existsSync, mkdirSync, createWriteStream, renameSync, statSync, statfsSync } from "node:fs";
 import { homedir, totalmem } from "node:os";
 import path from "node:path";
@@ -50,16 +51,17 @@ console.log("\nWelcome to Blink\n");
 
 // 1. The Mac and the native helper (rebuilt when its source is newer than the binary)
 if (process.platform !== "darwin") { console.log("Blink runs on macOS only."); process.exit(1); }
-const newest = Math.max(...["ActionPolicy.swift", "StopKey.swift", "blinkd.swift"].map((f) => { try { return statSync(path.join("native", f)).mtimeMs; } catch { return 0; } }));
-if (!existsSync("bin/blinkd") || statSync("bin/blinkd").mtimeMs < newest) {
+const newest = Math.max(...["ActionPolicy.swift", "StopKey.swift", "blinkd.swift"].map((f) => { try { return statSync(path.join(ROOT, "native", f)).mtimeMs; } catch { return 0; } }));
+const helperBin = path.join(ROOT, "bin", "blinkd"); // the Blink folder, wherever setup is run from
+if (!existsSync(helperBin) || statSync(helperBin).mtimeMs < newest) {
   try { execFileSync("xcrun", ["--find", "swiftc"], { stdio: "ignore" }); }
   catch { console.log("Blink needs Apple's command line tools to build its helper. Run: xcode-select --install, then npm run setup again."); process.exit(1); }
   console.log("Building the native helper (about a minute the first time)…");
-  execFileSync("sh", ["scripts/build-native.sh"], { stdio: "inherit" });
+  execFileSync("sh", [path.join(ROOT, "scripts", "build-native.sh")], { stdio: "inherit", cwd: ROOT });
 }
 
 // 2. How Blink thinks
-const legacyClaude = !old.BLINK_INTELLIGENCE_MODE && hasKey("anthropic");
+const legacyClaude = !old.BLINK_INTELLIGENCE_MODE && hasKey("anthropic") && legacyClaudeSetup();
 const was = old.BLINK_INTELLIGENCE_MODE === "native" ? "native"
   : old.BLINK_INTELLIGENCE_MODE === "local" ? (old.BLINK_LOCAL_PROVIDER || "ollama")
   : old.BLINK_CLOUD_PROVIDER || (legacyClaude ? "anthropic" : old.BLINK_LOCAL_PROVIDER || "ollama");
@@ -241,7 +243,8 @@ if (cloudPicked && mode !== "local" && mode !== "native") {
   }
   const def = PROVIDERS[cloudProvider!];
   console.log(`\nWhat goes to ${def.label} when a command needs it: your words, the front app's name, open tab titles,`);
-  console.log("and the text of the current page or window when relevant. Your voice never leaves the Mac. Native commands send nothing.");
+  console.log("and the text of the current page or window when relevant. Native commands send nothing to a model. Speech is recognised on the");
+  console.log("Mac when macOS has an on-device model for your language (or with whisper.cpp); otherwise Apple's recogniser may use Apple's servers.");
   set("BLINK_CLOUD_SCREENSHOTS", (await yes(`Also allow window screenshots to ${def.label} for games, canvases and captchas?`, old.BLINK_CLOUD_SCREENSHOTS ? old.BLINK_CLOUD_SCREENSHOTS === "1" : legacyClaude)) ? "1" : "0");
 } else if (mode === "local") {
   set("BLINK_CLOUD_FALLBACK", "never");
@@ -256,12 +259,12 @@ set("BLINK_STOP_KEY", stopKey === "ctrl+opt+escape" ? undefined : stopKey);
 const apps = detect();
 if (apps.claude.app) {
   console.log("\nFound the Claude app. With Blink's tools, Claude plans on your Claude plan and Blink does it on screen, reading windows as text.");
-  const want = await yes(apps.claude.connected ? "It's connected. Keep it?" : "Connect Blink to the Claude app?", true);
+  const want = await yes(apps.claude.connected ? "It's connected. Keep it?" : "Connect Blink to the Claude app?", apps.claude.connected); // a new connection is opt-in
   if (want !== apps.claude.connected) console.log(connectClaude(!want));
 }
 if (apps.chatgpt.app || apps.chatgpt.codex) {
   console.log(`\nFound ${apps.chatgpt.app ? "the ChatGPT app" : "Codex"}. With Blink's tools, ChatGPT plans on your ChatGPT plan and Blink acts on screen.`);
-  const want = await yes(apps.chatgpt.connected ? "It's connected. Keep it?" : "Connect Blink to ChatGPT (and Codex)?", true);
+  const want = await yes(apps.chatgpt.connected ? "It's connected. Keep it?" : "Connect Blink to ChatGPT (and Codex)?", apps.chatgpt.connected);
   if (want !== apps.chatgpt.connected) console.log(connectChatGPT(!want));
 }
 

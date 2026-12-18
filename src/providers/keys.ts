@@ -54,9 +54,13 @@ export function deleteKey(p: ProviderId): boolean {
 }
 
 // Child processes that don't need a provider's key don't get it.
+// Child processes get no credentials they don't need: provider keys, and anything named like a key or token.
+const CREDENTIAL = /(_API_KEY|_AUTH_TOKEN|_ACCESS_TOKEN|_BEARER_TOKEN\w*|_SECRET(_ACCESS)?_KEY|_SECRET|_TOKEN)$/i;
 export function envWithout(...except: string[]): NodeJS.ProcessEnv {
   const keep = new Set(except);
+  const claude = keep.has("ANTHROPIC_API_KEY"); // the Claude Agent SDK may also need ANTHROPIC_AUTH_TOKEN
   const env = { ...process.env };
   for (const def of Object.values(PROVIDERS)) if (def.keyEnv && !keep.has(def.keyEnv)) delete env[def.keyEnv];
+  for (const k of Object.keys(env)) if (CREDENTIAL.test(k) && !keep.has(k) && !(claude && k.startsWith("ANTHROPIC_"))) delete env[k];
   return env;
 }

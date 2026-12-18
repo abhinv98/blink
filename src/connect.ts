@@ -42,7 +42,7 @@ export function connectClaude(remove = false): string {
   // A file Blink can't read is left exactly as it is: rewriting it would drop the user's other settings.
   if (existsSync(file)) { try { JSON.parse(readFileSync(file, "utf8")); } catch { return `${file} isn't valid JSON, so Blink didn't change it. Fix or remove it, then run this again.`; } }
   const cfg = readJson(file);
-  if (existsSync(file)) copyFileSync(file, file + ".before-blink");
+  if (existsSync(file) && !existsSync(file + ".before-blink")) copyFileSync(file, file + ".before-blink"); // the original, kept once
   if (remove) {
     if (!cfg.mcpServers?.blink) return "Blink wasn't connected to the Claude app.";
     delete cfg.mcpServers.blink;
@@ -89,7 +89,7 @@ export function connectChatGPT(remove = false): string {
   const file = CODEX_CONFIG();
   const before = existsSync(file) ? readFileSync(file, "utf8") : "";
   if (remove && !codexConnected()) return "Blink wasn't connected to ChatGPT or Codex.";
-  if (before) copyFileSync(file, file + ".before-blink");
+  if (before && !existsSync(file + ".before-blink")) copyFileSync(file, file + ".before-blink"); // the original, kept once
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, upsertCodex(before, remove ? null : codexBlock()));
   return remove ? `Removed Blink from ${file}. In ChatGPT, open Settings → MCP servers and select Restart.`

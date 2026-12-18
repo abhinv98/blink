@@ -135,6 +135,8 @@ export function fastPlan(raw: string): Plan | null {
   }
 
   m = raw.trim().match(/^(?:type|write)\s+(.+)$/i);
+  // "type hello into slack and send it": the tail is another instruction, not text to type. A model's call.
+  if (m && /\b(and|then|,)\s*(then\s+)?(send|press|hit|save|submit|enter|click|post|close|delete|search|open)\b/i.test(m[1])) return null;
   if (m) {
     // "type ls into the terminal": the last words name where, not what. Only for app names, so "type I'm going into
     // the city" is still typed whole. The shared policy then refuses a terminal before anything is typed.

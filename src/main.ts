@@ -15,6 +15,7 @@ import { Brains, loadIntelligence, tierFor, GAVE_UP } from "./intelligence.ts";
 import { executePlan, handOff } from "./fastrun.ts";
 import { runModelTask, modelOutcome } from "./orchestrate.ts";
 import { installLocalOnlyGuard } from "./netguard.ts";
+import { fenced } from "./policy.ts";
 import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
@@ -91,7 +92,7 @@ if (INTEL.cfg.mode !== "native") {
   brains = new Brains(INTEL, native, focus, { ask, onText: (t) => native.hud(t, "done"), onActionsDone: () => native.hud("Done", "done") });
   if (INTEL.note) console.log(dim(INTEL.note));
   const first = brains.primary();
-  if (first) {
+  if (first && !first.upgrade) { // a paid model waiting for your yes isn't warmed up
     const warmMs = await brains.engine(first).warm().catch(() => 0);
     console.log(dim(`${first.provider} ${first.model} ready in ${sec(warmMs)}`));
   }
@@ -131,20 +132,23 @@ function currentBrowser(text: string, front: string): string | undefined {
 const QUESTION = /\b(find|what|what's|whats|which|who|when|where|how (many|much|long|old|big)|tell me|read|summari[sz]e|look for|is there|are there|does it|price|cost|show me)\b/i;
 
 let prefetch: { at: number; app?: string; snap: Promise<Reply> } | null = null;
-async function startPrefetch(app?: string) {
+// A private app in front (Messages, a password manager) isn't read unless the command names it.
+async function startPrefetch(app?: string, said = "") {
   if (!app) {
     const f = String((await native.call("frontmost")).name ?? "");
     app = currentApp(f);
     if (!app) { prefetch = null; return; }
   }
+  if (fenced(app, said)) { prefetch = null; return; }
   prefetch = { at: Date.now(), app, snap: native.call("snapshot", { app, max: 160 }, 700) };
 }
 async function takeSnapshot(text: string): Promise<{ snap?: Reply; waitedMs: number; note: string }> {
   const t = Date.now();
   const named = namedApp(text);
-  if (named && prefetch?.app !== named) await startPrefetch(named);
-  else if (!prefetch || Date.now() - prefetch.at > 8000) await startPrefetch();
-  if (!prefetch) return { waitedMs: Date.now() - t, note: "skipped (terminal in front)" };
+  if (named && prefetch?.app !== named) await startPrefetch(named, text);
+  else if (!prefetch || Date.now() - prefetch.at > 8000) await startPrefetch(undefined, text);
+  if (prefetch && fenced(prefetch.app, text)) prefetch = null;
+  if (!prefetch) return { waitedMs: Date.now() - t, note: "skipped (terminal or private app in front)" };
   const p = prefetch.snap;
   prefetch = null;
   const snap = await Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), 300))]);
@@ -192,7 +196,7 @@ type Audit = {
 };
 function writeAudit(a: Audit) {
   const trace = summarizeSteps(a.steps, a.path === "fast" ? "deterministic" : a.model ?? a.path);
-  appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n");
+  appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n", { mode: 0o600 }); // your words: readable by you only
 }
 
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
@@ -259,6 +263,8 @@ async function run(h: Heard, task: Task) {
           const w0 = performance.now();
           const answer = await ask("Which Chrome profile should I open?", options.map((p) => p.name));
           waited += performance.now() - w0;
+          // A stop, a no or no answer ends the command: it never falls back to the first profile.
+          if (task.cancelled || /^(no\b|no answer|stop)/i.test(answer.trim())) { native.hud("Stopped", "done"); console.log(dim("   side by side: no profile chosen, nothing opened")); return; }
           profile = closestProfile(answer, profiles) ?? options[0];
         }
         if (profile) label = label.replace("Google Chrome", `Chrome (${profile.name})`);
@@ -454,10 +460,10 @@ function onFinal(h: Heard) {
     if (RESUME.test(n)) { paused = false; native.hud("Listening", "done"); console.log(dim("▶ listening again")); }
     return;
   }
-  // An answer to Claude's confirm question is not a new command.
-  if (pendingConfirm) { pendingConfirm(h.text); return; }
-  // "stop" acts instantly: it interrupts whatever Claude is doing, no model call.
+  // "stop" acts instantly, even while a question is open: it answers the question no and stops everything.
   if (STOP.test(n)) { void stopAll(h); return; }
+  // An answer to a confirm question is not a new command.
+  if (pendingConfirm) { pendingConfirm(h.text); return; }
   if (MODE === "wake") {
     // Only "Blink, …" is for Blink; everything else is you talking to someone (or to another app).
     const m = h.text.match(/^\s*(?:hey |ok |okay )?(?:blink|blinky|blank|link)[,.!]?\s*(.*)$/i);
@@ -520,7 +526,7 @@ native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.
 if (VOICE) {
   console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
   const [r, werr] = await Promise.all([
-    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY && process.env.BLINK_STT !== "whisper" }, 120000),
+    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY }, 120000),
     process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
   ]);
   if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
@@ -563,8 +569,8 @@ function onLine(line: string) {
   }
   const sim = text.match(/^voice:(\d+):(.+)$/);
   if (sim) { void simulateVoice(sim[2], Number(sim[1])); return; }
-  if (pendingConfirm) { pendingConfirm(text); return; }
   if (STOP.test(normalize(text))) { void stopAll({ text, input: "typed", final: Date.now() }); return; }
+  if (pendingConfirm) { pendingConfirm(text); return; }
   void handle({ text, input: "typed", final: Date.now() });
 }
 async function simulateVoice(words: string, ms: number) {

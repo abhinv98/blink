@@ -37,6 +37,10 @@ export const SETTINGS: Record<string, { about: string; check: Check; group: stri
   BLINK_CLOUD_SCREENSHOTS: { group: "Privacy", about: "1 lets cloud models see window screenshots when a task needs eyes", check: flag },
   BLINK_PRIVATE_APPS: { group: "Privacy", about: "apps Blink never opens or reads unless you name them", check: any },
   BLINK_ALLOW_SHELL: { group: "Privacy", about: "1 allows shell commands through AppleScript", check: flag },
+  BLINK_CUSTOM_LOCAL: { group: "Privacy", about: "1 says the custom server's model runs on this Mac (only for a loopback address)", check: flag },
+  BLINK_PAID_WARMUP: { group: "Spending", about: "1 lets the Claude engine send a paid warm-up request, within limits", check: flag },
+  BLINK_CUSTOM_STREAM_USAGE: { group: "Intelligence", about: "1 asks the custom server for token counts in the stream", check: flag },
+  BLINK_INTENT: { group: "Intelligence", about: "0 turns off intent mode for small local models", check: flag },
 
   BLINK_BUDGET_TASK_USD: { group: "Spending", about: "most one command may spend on paid models", check: usd },
   BLINK_BUDGET_DAY_USD: { group: "Spending", about: "most paid models may spend per day", check: usd },
@@ -61,7 +65,7 @@ export const SETTINGS: Record<string, { about: string; check: Check; group: stri
   BLINK_SILENCE_MS: { group: "Listening", about: "silence that ends a command, in ms", check: int(200, 3000) },
 };
 
-const SECRET = /(_API_KEY|_TOKEN|SECRET|PASSWORD)$/i;
+export const SECRET = /(_API_KEY|_TOKEN|SECRET|PASSWORD)$/i;
 export function checkSetting(key: string, value: string): string | null {
   if (SECRET.test(key)) return "keys don't go in the config file: use blink keys set <provider>";
   const s = SETTINGS[key];

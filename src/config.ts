@@ -28,7 +28,11 @@ export function keychainKey(): string | undefined {
   } catch { return undefined; }
 }
 
+// Where the Claude key came from. v0.2.0 kept it in Blink's .env or the Keychain; a key that is only in your shell
+// (set for some other tool) doesn't make this a v0.2 Claude setup.
+export const keySource: { anthropic?: "shell" | "dotenv" | "keychain" } = { anthropic: process.env.ANTHROPIC_API_KEY ? "shell" : undefined };
 const DOTENV = path.join(ROOT, ".env");
 if (existsSync(DOTENV)) process.loadEnvFile(DOTENV);
+if (!keySource.anthropic && process.env.ANTHROPIC_API_KEY) keySource.anthropic = "dotenv";
 for (const [k, v] of Object.entries(readConfig())) if (!process.env[k] && v !== "") process.env[k] = String(v);
-if (!process.env.ANTHROPIC_API_KEY) { const k = keychainKey(); if (k) process.env.ANTHROPIC_API_KEY = k; }
+if (!process.env.ANTHROPIC_API_KEY && process.env.BLINK_KEYCHAIN !== "off") { const k = keychainKey(); if (k) { process.env.ANTHROPIC_API_KEY = k; keySource.anthropic = "keychain"; } }
