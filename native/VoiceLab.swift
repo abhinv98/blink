@@ -102,6 +102,7 @@ final class Lab {
     var audioMs: Double = 0, speechStart: Double = 0, lastSpeech: Double = 0
     var live: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, box = Box()
     var carry: [Float] = []
+    var winPeak: Float = -200, winZeros = 0, winFrames = 0
     var fast = false // the driver says the words so far are a complete command: end after fastMs of silence
 
     func feed(_ s: [Float]) { proc.async { self.carry += s; while self.carry.count >= frame { let f = Array(self.carry.prefix(frame)); self.carry.removeFirst(frame); self.step(f) } } }
@@ -111,6 +112,9 @@ final class Lab {
         var sum: Float = 0
         for x in f { sum += x * x; if abs(x) >= 0.99 { clipped += 1 } }
         let db = 20 * log10(sqrt(sum / Float(f.count)) + 1e-9)
+        // Once a second: how loud the mic is, and whether it sends anything but exact zeros.
+        winPeak = max(winPeak, db); winFrames += 1; if sum == 0 { winZeros += 1 }
+        if winFrames == 50 { emit(["event": "level", "peakDb": Int(max(winPeak, -180)), "silentPct": winZeros * 2]); winPeak = -200; winZeros = 0; winFrames = 0 }
         let isSpeech = db > max(noise + marginDb, -45)
         if !speaking {
             ring += f; if ring.count > prerollMs * 16 { ring.removeFirst(ring.count - prerollMs * 16) }
@@ -239,12 +243,31 @@ let mic = DispatchSemaphore(value: 0); var micOk = false
 AVCaptureDevice.requestAccess(for: .audio) { ok in micOk = ok; mic.signal() }
 mic.wait()
 guard micOk else { emit(["event": "error", "error": "microphone permission denied"]); exit(1) }
-let engine = AVAudioEngine()
-let input = engine.inputNode, fmt = input.outputFormat(forBus: 0)
-let conv = converter(from: fmt)
-input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { b, _ in lab.feed(conv(b)) }
-do { try engine.start() } catch { emit(["event": "error", "error": "can't start the microphone: \(error.localizedDescription)"]); exit(1) }
-emit(["event": "ready", "source": "microphone", "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?", "sampleRate": fmt.sampleRate, "channels": fmt.channelCount])
+// A Bluetooth headset switches to its headset mode (16 kHz, with the mic) only once something listens, and macOS
+// stops the audio engine when the format changes. So the mic is (re)started with a fresh engine on every change, and
+// again if no sound arrives at all.
+var engine = AVAudioEngine()
+var lastAudio = now(), restarts = 0, taps = 0, inFrames = 0, outFrames = 0
+func startMic(_ why: String?) {
+    engine.inputNode.removeTap(onBus: 0); engine.stop()
+    engine = AVAudioEngine()
+    let input = engine.inputNode, fmt = input.outputFormat(forBus: 0)
+    guard fmt.sampleRate > 0, fmt.channelCount > 0 else { emit(["event": "error", "error": "the microphone isn't available"]); return }
+    let conv = converter(from: fmt)
+    input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { b, _ in
+        lastAudio = now(); let out = conv(b); taps += 1; inFrames += Int(b.frameLength); outFrames += out.count
+        lab.feed(out)
+    }
+    do { try engine.start() } catch { emit(["event": "error", "error": "can't start the microphone: \(error.localizedDescription)"]); return }
+    lastAudio = now()
+    emit(["event": why == nil ? "ready" : "mic_restart", "source": "microphone", "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?", "sampleRate": fmt.sampleRate, "channels": fmt.channelCount, "reason": why ?? ""])
+}
+NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { _ in restarts += 1; startMic("the microphone's format changed") }
+startMic(nil)
+Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+    if ProcessInfo.processInfo.environment["VOICELAB_DEBUG"] != nil { emit(["event": "debug", "taps": taps, "inFrames": inFrames, "outFrames": outFrames]) }
+    if now() - lastAudio > 2500 { restarts += 1; startMic(restarts > 6 ? "still no sound from the microphone: check System Settings → Sound → Input" : "no sound from the microphone") }
+}
 // Ends when stdin closes (the driver quits).
 Thread {
     while let l = readLine() { if l == "fast" || l == "slow" { let f = l == "fast"; lab.proc.async { lab.fast = f } } }

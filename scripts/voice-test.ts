@@ -79,7 +79,7 @@ const rows: Row[] = [];
 let current = FREE || FILE ? undefined : 0;
 const perPrompt = new Map<number, number>();
 let advance: ReturnType<typeof setTimeout> | undefined;
-let lastFast = false;
+let lastFast = false, heardSound = false, silentSeconds = 0;
 const combined: { prompt?: string; intent: string; readyMs: number; asked: boolean }[] = [];
 
 const lab = spawn(BIN, [...(FILE ? ["--file", FILE] : []), "--out", dir, "--locales", LOCALES.join(","), "--hints", path.join(dir, "hints.txt"),
@@ -94,6 +94,12 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   try { e = JSON.parse(line); } catch { return; }
   if (e.event === "ready") { console.log(`Listening on ${e.mic ?? e.source} (${e.sampleRate} Hz, ${e.channels} channel${e.channels === 1 ? "" : "s"}). Nothing on the Mac is controlled.`); showPrompt(); }
   if (e.event === "error") console.log(`voice lab: ${e.error}`);
+  if (e.event === "level") {
+    silentSeconds = e.silentPct === 100 ? silentSeconds + 1 : 0;
+    if (e.peakDb > -45 && !heardSound) { heardSound = true; console.log(`\x1b[2m   (sound from the mic: ${e.peakDb} dB)\x1b[0m`); }
+    if (silentSeconds === 6 && !heardSound) console.log("   The mic is sending pure silence. If you're talking, its mic isn't active: in System Settings → Sound → Input pick the earbuds again (or another mic), or reconnect them, then run this again.");
+  }
+  if (e.event === "mic_restart") console.log(`\x1b[2m   (microphone restarted: ${e.reason}; now ${e.sampleRate} Hz)\x1b[0m`);
   if (e.event === "hold") process.stdout.write(`   … waiting (sentence looks unfinished${e.word ? `: "${e.word}"` : ""})\n`);
   // The words so far already make a complete command: the lab may end the sentence after a short pause.
   if (e.event === "partial") { const fast = understood(intentOf(correct(e.text).text)); if (fast !== lastFast) { lab.stdin?.write(fast ? "fast\n" : "slow\n"); lastFast = fast; } }
