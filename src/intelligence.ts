@@ -86,6 +86,9 @@ export async function loadIntelligence(opts: { noAgent?: boolean } = {}): Promis
   return { cfg, source: "configured" };
 }
 
+// The model said it couldn't: worth one more try on a stronger tier, if nothing irreversible happened.
+export const GAVE_UP = /\b(I|we) (couldn'?t|could not|can'?t find|cannot find|wasn'?t able|was unable|didn'?t find|did not find|can'?t (see|get|tell))\b|\bno (results|matches?) (for|found)\b/i;
+
 // Vision words: things that need the screen as a picture. The keyword rules are the same kind v0.2.0 used.
 export const VISION = /\b(game|games|captcha|robot|puzzle|level \d|look at (the |this |my )?(screen|picture|image|photo)|picture|image|photo|what('s| is) on (my |the )?screen|what do you see)\b/i;
 export function tierFor(text: string, o: { canvasOpen?: boolean; desktop?: boolean; delegating?: boolean } = {}): Tier {

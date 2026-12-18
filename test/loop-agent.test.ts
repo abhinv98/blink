@@ -224,6 +224,9 @@ test("a call written as text is recovered only when the whole reply is one valid
   assert.equal(recoverTextCall('I will call {"name": "open_app", "arguments": {}}', names), null, "prose around it");
   assert.equal(recoverTextCall('{"name": "rm_rf", "arguments": {}}', names), null, "not an offered tool");
   assert.equal(recoverTextCall('{"name": "open_app", "arguments": {"name": "Calc', names), null, "incomplete");
+  assert.deepEqual(recoverTextCall("<apps>", names, (n) => n === "apps"), { name: "apps", arguments: {} }, "a bare name for a tool without arguments");
+  assert.equal(recoverTextCall("open_app", names, (n) => n === "apps"), null, "a bare name for a tool that needs arguments");
+  assert.equal(recoverTextCall('type_text "Hop over to Finder"', ["type_text"], () => true), null, "a name with free text is not a call");
   const { native, calls } = fakeNative();
   const { p } = scripted([() => ({ text: '<tool_call>{"name": "do", "arguments": {"steps": [{"action": "open_app", "name": "Notes"}], "done": true}}</tool_call>' }), () => ({ text: "Opened." })]);
   const s = await new LoopAgent(native, focus, { provider: p, models: { fast: "m" } }).send("open notes");
@@ -240,4 +243,8 @@ test("claiming an action is done without taking one is a failure, answering a qu
   assert.equal(claim.providerError?.kind, "no_action");
   const answer = await a.send("what apps are running?");
   assert.equal(answer.ok, true);
+  const { p: p2 } = scripted([() => ({ text: 'type_text "get the calculator going"' })]);
+  const wrote = await new LoopAgent(native, focus, { provider: p2, models: { fast: "m" } }).send("get the calculator going");
+  assert.equal(wrote.ok, false, "a tool call written as prose is not a success");
+  assert.equal(wrote.providerError?.kind, "no_action");
 });

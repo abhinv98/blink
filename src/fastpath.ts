@@ -44,7 +44,11 @@ export function normalize(raw: string): string {
     .trim();
 }
 
-const looksLikeUrl = (s: string) => /^(https?:\/\/|www\.)/.test(s) || /\.(com|in|org|io|net|dev|ai|co|app|me|so)(\/|$)/.test(s);
+// A spoken address may arrive as "example. com"; a sentence that merely ends in one ("a new tab and go to github.com") is not one.
+const spokenUrl = (s: string) => s.replace(/\s*\.\s*/g, ".");
+const looksLikeUrl = (s: string) => !/\s/.test(spokenUrl(s)) && (/^(https?:\/\/|www\.)/.test(s) || /\.(com|in|org|io|net|dev|ai|co|app|me|so)(\/|$)/.test(spokenUrl(s)));
+// "… and open the first result", "… then go to …": a second action means a plan, which is a model's job.
+const SECOND_ACTION = /\b(and (then )?|then |, ?)(open|click|press|go|tell|read|show|play|search|type|close|find|switch|sign)\b|\bgo to\b.*\band\b/;
 
 // URL paths are case-sensitive, so a URL is cut from the original words, not the lower-cased ones.
 function original(raw: string, piece: string): string {
@@ -55,7 +59,7 @@ function original(raw: string, piece: string): string {
 function urlFor(target: string, raw: string): string | null {
   const t = target.replace(/^(the )/, "").replace(/ (website|site|dot com)$/, "").trim();
   if (SITES[t]) return SITES[t];
-  if (looksLikeUrl(t)) return original(raw, t).replace(/\s+/g, "");
+  if (looksLikeUrl(t)) return spokenUrl(original(raw, t));
   return null;
 }
 
@@ -87,6 +91,7 @@ export function fastPlan(raw: string): Plan | null {
 
   // "open the kipling link" / "click the sign in button": press it by its text, no model call
   const press = t.match(/^(?:open|click|click on|press|tap|hit|follow)(?: the| that)? (.+?) (link|button)(?: on (?:this|the) page)?$/);
+  if (press && SECOND_ACTION.test(press[1])) return null;
   if (press) return { label: `Press “${press[1]}” ${press[2]}`, steps: [{ cmd: "press_text", args: { query: press[1] } }] };
 
   // "go to the twitch tab": switch to an open tab instead of opening anything
@@ -95,15 +100,15 @@ export function fastPlan(raw: string): Plan | null {
     return { label: `Switch to ${m[1]} tab`, steps: [{ cmd: "switch_tab", args: { query: m[1] } }] };
   }
 
+  m = t.match(/^search (youtube|google) for (.+)$/);
+  if (m) return fastPlan(`search ${m[2]} on ${m[1]}`);
   m = t.match(/^(?:search|google|look up)(?: the web| online| the internet| google| on google)?(?: for)? (.+?)(?: on (youtube|google))?$/);
+  if (m && SECOND_ACTION.test(m[1])) return null;
   if (m) {
     const q = encodeURIComponent(m[1]);
     const url = m[2] === "youtube" ? `https://www.youtube.com/results?search_query=${q}` : `https://www.google.com/search?q=${q}`;
     return { label: `Search ${m[2] ?? "Google"}: ${m[1]}`, steps: [{ cmd: "open_url", args: { url } }] };
   }
-  m = t.match(/^search (youtube|google) for (.+)$/);
-  if (m) return fastPlan(`search ${m[2]} on ${m[1]}`);
-
   m = t.match(/^(?:open|launch|start|switch to|go to|show)(?: up)? (.+)$/);
   if (m) {
     const target = m[1];
@@ -111,8 +116,10 @@ export function fastPlan(raw: string): Plan | null {
     const site = target.replace(/^(the )/, "").trim();
     // A known site may already be open in a tab: switch to it rather than opening it again.
     if (url) return { label: `Open ${url}`, steps: [{ cmd: "open_url", args: { url } }], preferTab: SITES[site] ? site : undefined };
-    if (target.split(" ").length <= 3 && !/\b(and|then|with|in|to|on|the latest|my)\b/.test(target)) {
-      return { label: `Open ${target}`, steps: [{ cmd: "open_app", args: { name: target } }] };
+    // "the calculator app" is Calculator. A possessive ("my notes") or anything longer is a model's call.
+    const app = target.replace(/^the /, "").replace(/ (app|application)$/, "");
+    if (app.split(" ").length <= 3 && !/\b(and|then|with|in|to|on|the|the latest|my|a|an)\b/.test(app)) {
+      return { label: `Open ${app}`, steps: [{ cmd: "open_app", args: { name: app } }] };
     }
     return null;
   }

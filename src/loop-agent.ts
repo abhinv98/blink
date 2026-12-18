@@ -84,7 +84,8 @@ export class LoopAgent extends Agent {
   private offered(caps: Capabilities & { sizeBytes?: number }, smart: boolean, vision: boolean): BlinkTool[] {
     const seeOk = caps.vision === true && (this.llm.local || this.cloudScreenshots);
     if (this.lite(caps)) {
-      const keep = new Set(["switch_tab", "find_text", "read_page", "apps", "confirm"]);
+      // No confirm tool: small models answer "Confirm: yes" instead of acting. Native checks still ask the user.
+      const keep = new Set(["switch_tab", "find_text", "read_page", "apps"]);
       return this.tools().filter((t) => t.group === "lite" || keep.has(t.name) || (t.group === "vision" && seeOk && vision));
     }
     return this.tools().filter((t) => t.group === "core" || t.group === "ask" || t.group === "memory"
@@ -136,7 +137,7 @@ export class LoopAgent extends Agent {
         const at = performance.now();
         let res;
         try {
-          res = await this.llm.chat({ model: this.model, messages, tools: specs, signal: ctl.signal, maxTokens: MAX_OUTPUT, reasoning: smart && !local ? "medium" : undefined,
+          res = await this.llm.chat({ model: this.model, messages, tools: specs, signal: ctl.signal, maxTokens: MAX_OUTPUT, reasoning: smart && !local ? "medium" : undefined, temperature: temperature(),
             timeoutMs: Math.max(5000, lim.maxSeconds * 1000 - (performance.now() - this.sentAt)),
             onFirstToken: (ms) => { if (st.ttftMs === undefined) st.ttftMs = ms; } });
           recordSuccess(this.llm.id);
@@ -159,7 +160,7 @@ export class LoopAgent extends Agent {
         lastReasoning = res.reasoning;
         // A complete call the model wrote as text instead of in the tool-call format: recovered, then validated like any other.
         if (!res.toolCalls.length && !res.invalidToolCalls.length) {
-          const rec = recoverTextCall(res.text, [...byName.keys()]);
+          const rec = recoverTextCall(res.text, [...byName.keys()], (n) => Object.values(byName.get(n)?.inputSchema ?? {}).every((f) => f.isOptional()));
           if (rec) { res = { ...res, text: "", toolCalls: [{ id: `text_${st.modelCalls}`, ...rec }] }; st.recoveredToolCalls = (st.recoveredToolCalls ?? 0) + 1; }
         }
         messages.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, reasoning: res.reasoning });
@@ -193,7 +194,10 @@ export class LoopAgent extends Agent {
     st.costSource = local ? "local" : priced ? costSource : "unknown";
     // No action taken means nothing changed: an empty reply, or a claim that an action command is done, is not a success.
     const clean = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0 && st.steps === 0;
+    // A reply that starts with a tool's name ("type_text …", "<apps>") is a call the model wrote out instead of making.
+    const wroteCall = clean && [...byName.keys()].some((n) => new RegExp(`^\\W*${n}\\b`, "i").test(final.trim()));
     if (clean && !final.trim()) st.providerError = { kind: "empty_answer", message: `${this.model} gave no answer and took no action` };
+    else if (wroteCall) st.providerError = { kind: "no_action", message: `${this.model} wrote a tool call as text instead of making it ("${final.slice(0, 60)}")` };
     else if (clean && ACTION.test(command.trim()) && !QUESTION_FIRST.test(command.trim())) st.providerError = { kind: "no_action", message: `${this.model} answered without doing anything ("${final.slice(0, 60)}")` };
     st.ok = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0;
     st.result = st.blocked ?? (st.cancelled ? "Stopped" : st.limit ? `Stopped: ${st.limit}` : st.providerError ? st.providerError.message : final || "Done");
@@ -212,14 +216,19 @@ export class LoopAgent extends Agent {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Unset: the provider's default. BLINK_TEMPERATURE=0.2 makes small local models pick tools more consistently.
+const temperature = () => (process.env.BLINK_TEMPERATURE ? Number(process.env.BLINK_TEMPERATURE) : undefined);
 
 // Commands that ask for something to change on screen. Answering one without a single action is a false success.
-export const ACTION = /^(please |can you |could you |blink,? )?(open|launch|start|go|switch|make|close|quit|type|search|click|press|tap|scroll|zoom|play|pause|send|write|draft|reply|create|new|move|put|arrange|tile|bring|minimi[sz]e|maximi[sz]e|turn|set|mute|unmute|navigate|visit|highlight)\b/i;
+export const ACTION = /^(please |can you |could you |blink,? )?(open|launch|start|fire|load|run|get|go|switch|jump|hop|make|close|quit|kill|hide|type|search|click|press|tap|scroll|zoom|play|pause|send|write|draft|reply|create|new|move|put|arrange|tile|bring|minimi[sz]e|maximi[sz]e|turn|set|mute|unmute|navigate|visit|highlight|select|copy|paste|delete|remove|save|reload|refresh|enter|bookmark|download|sign|log|add)\b/i;
 const QUESTION_FIRST = /^(what|which|who|when|where|how|why|is|are|does|do|can i|tell me)\b|\?$/i;
 
 // Only a whole reply that is one JSON object naming an offered tool counts. Prose that mentions a tool doesn't.
-export function recoverTextCall(text: string, names: string[]): { name: string; arguments: Record<string, unknown> } | null {
-  const body = text.replace(/<\/?(tool_call|tool_calls|tools?|function_call)>/gi, "").replace(/```(json)?/gi, "").trim();
+// A bare tool name ("apps", "<apps>") counts too, but only for a tool that needs no arguments.
+export function recoverTextCall(text: string, names: string[], noArgs: (name: string) => boolean = () => false): { name: string; arguments: Record<string, unknown> } | null {
+  const body = text.replace(/<\/?(tool_call|tool_calls|tools?|function_call|tool_function)>/gi, "").replace(/```(json)?/gi, "").trim();
+  const bare = body.replace(/^<|>$/g, "").trim();
+  if (/^[a-z_]+$/.test(bare) && names.includes(bare) && noArgs(bare)) return { name: bare, arguments: {} };
   if (!body.startsWith("{") || !body.endsWith("}")) return null;
   let obj: unknown;
   try { obj = JSON.parse(body); } catch { return null; }

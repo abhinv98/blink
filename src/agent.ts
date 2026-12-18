@@ -438,7 +438,8 @@ export class Agent {
     stats.waitedForUserMs += waitMs;
     if (r.safety === "blocked") stats.blocked = r.error ?? "Action blocked";
     if (r.safety === "approved") stats.approvedActions = (stats.approvedActions ?? 0) + 1;
-    if (r.uncertain) stats.uncertain = true;
+    // It may have happened. Nothing else runs in this task, so neither Blink nor the model can repeat it.
+    if (r.uncertain) { stats.uncertain = true; stats.blocked ??= `${action} timed out and may have happened. Blink stopped so it isn't repeated: check the screen.`; }
     stats.trace.steps.push({ action, target, route, safety: r.safety, waitMs: r.waitMs,
       at: Math.round(at - start), ms: Math.max(0, Math.round(performance.now() - at) - waitMs), ok: r.ok, error: r.error, streamed });
     return r;

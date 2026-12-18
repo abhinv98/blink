@@ -11,7 +11,8 @@ import { Native, type Reply } from "./native.ts";
 import { summarizeSteps, type Step } from "./trace.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { type Trace, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom, safeToRetry, type TurnStats } from "./agent.ts";
-import { Brains, loadIntelligence, tierFor } from "./intelligence.ts";
+import { Brains, loadIntelligence, tierFor, GAVE_UP } from "./intelligence.ts";
+import { executePlan, handOff } from "./fastrun.ts";
 import type { Candidate } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
 import type { ProviderId } from "./providers/types.ts";
@@ -184,7 +185,6 @@ function writeAudit(a: Audit) {
   appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n");
 }
 
-const GAVE_UP = /\b(I|we) (couldn'?t|could not|can'?t find|cannot find|wasn'?t able|was unable|didn'?t find|did not find|can'?t (see|get|tell))\b|\bno (results|matches?) (for|found)\b/i
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
 const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 
@@ -267,51 +267,23 @@ async function run(h: Heard) {
   }
   const plan = canvasOpen ? null : fastPlan(h.text); // with the canvas open, speech is about the diagram
   if (plan) {
-    const browser = currentBrowser(h.text, front);
-    for (const s of plan.steps) {
-      if (s.cmd === "switch_tab" || s.cmd === "find_text") s.args = { ...s.args, app: browser };
-      if (s.cmd === "press_text") s.args = { ...s.args, app: currentApp(front) };
-      // a site or search opens in the browser you're using, not just the system default
-      if (s.cmd === "open_url" && !s.args?.app && browser) s.args = { ...s.args, app: browser };
-    }
-    if (plan.preferTab && browser && !DRY) {
-      const at = performance.now();
-      const r = await native.call("switch_tab", { app: browser, query: plan.preferTab });
-      if (r.ok) {
-        const label = `Switched to the ${plan.preferTab} tab`;
-        native.hud(label, "done");
-        writeAudit({ ...base, path: "fast", ok: true, result: label, steps: [{ action: "switch_tab", target: String(r.tab ?? ""), at: Math.round(at - p0), ms: r.ms, ok: true }],
-          t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
-        console.log(`⚡ ${label}  ${dim(`${spoke}act ${Math.round(performance.now() - p0)}ms`)}`);
-        return;
-      }
-    }
-    const routeMs = Math.round(performance.now() - p0);
     native.hud(plan.label, "fast");
-    const steps = attempted;
-    let waited = 0;
-    let error: string | undefined;
+    const routeMs = Math.round(performance.now() - p0);
     const epoch = stopEpoch;
-    for (const s of plan.steps) {
-      const at = performance.now();
-      if (epoch !== stopEpoch) { error = "Stopped"; steps.push({ action: s.cmd, target: "", at: Math.round(at - p0), ms: 0, ok: false, safety: "blocked", error }); break; }
-      if (s.cmd === "key" || s.cmd === "type") {
-        const f = await focus.ensure();
-        if (!f.ok) { steps.push({ action: "focus", target: "", at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: false, error: f.error }); error = f.error; break; }
-        if (f.switchedTo) steps.push({ action: "focus", target: f.switchedTo, at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: true });
-      }
-      const r: Reply = DRY ? { id: 0, ok: true, ms: 0 } : await native.call(s.cmd, s.args ?? {});
-      if (process.env.BLINK_DRY === "1") console.log(`   [dry] ${s.cmd} ${JSON.stringify(s.args ?? {})}`);
-      waited += r.waitMs ?? 0;
-      steps.push({ action: s.cmd, safety: r.safety, waitMs: r.waitMs, target: s.cmd === "type" ? "" : String(Object.values(s.args ?? {})[0] ?? ""),
-        at: Math.round(at - p0), ms: Math.max(0, Math.round(performance.now() - at) - (r.waitMs ?? 0)), ok: r.ok, error: r.error });
-      if (!r.ok) { error = r.error ?? "Action failed"; break; }
+    const run = await executePlan(plan, { native, focus, browser: currentBrowser(h.text, front), app: currentApp(front), dry: DRY, stopped: () => epoch !== stopEpoch, t0: p0 });
+    attempted.push(...run.steps);
+    if (run.switchedTab !== undefined) {
+      native.hud(run.label, "done");
+      writeAudit({ ...base, path: "fast", ok: true, result: run.label, steps: run.steps, t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+      console.log(`⚡ ${run.label}  ${dim(`${spoke}act ${Math.round(performance.now() - p0)}ms`)}`);
+      return;
     }
+    const { error, waited } = run;
     const doneMs = Math.round(performance.now() - p0) - waited;
     const after = Date.now() - stopped - waited;
-    if (!error || !brains || steps.at(-1)?.safety === "blocked") {
+    if (!brains || !handOff(run)) {
       native.hud(error ? `${plan.label}: ${error}` : plan.label, error ? "error" : "done");
-      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps, waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
+      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps: run.steps, waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
       console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped`)}`);
       return;
     }
@@ -319,7 +291,6 @@ async function run(h: Heard) {
     console.log(dim(`   fast path couldn't (${error}); asking a model`));
     fastTried = { label: plan.label, error };
   }
-
   if (!brains) {
     native.hud("That needs a model: run npm run setup (Ollama is free), or ask in the Claude or ChatGPT app", "error");
     writeAudit({ ...base, path: "none", ok: false, error: "no fast match and no model is set up", steps: attempted, fastTried, t: { routeMs: 0, actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
