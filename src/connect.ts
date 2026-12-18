@@ -39,6 +39,8 @@ const claudeEntry = () => ({ command: stableNode(), args: [MCP_ENTRY] });
 export function claudeConnected(): boolean { return !!readJson(CLAUDE_CONFIG()).mcpServers?.blink; }
 export function connectClaude(remove = false): string {
   const file = CLAUDE_CONFIG();
+  // A file Blink can't read is left exactly as it is: rewriting it would drop the user's other settings.
+  if (existsSync(file)) { try { JSON.parse(readFileSync(file, "utf8")); } catch { return `${file} isn't valid JSON, so Blink didn't change it. Fix or remove it, then run this again.`; } }
   const cfg = readJson(file);
   if (existsSync(file)) copyFileSync(file, file + ".before-blink");
   if (remove) {
