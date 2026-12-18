@@ -13,8 +13,13 @@ import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { type Trace, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom, safeToRetry, type TurnStats } from "./agent.ts";
 import { Brains, loadIntelligence, tierFor, GAVE_UP } from "./intelligence.ts";
 import { executePlan, handOff } from "./fastrun.ts";
+import { runModelTask } from "./orchestrate.ts";
+import { installLocalOnlyGuard } from "./netguard.ts";
+import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
+import { redact } from "./providers/types.ts";
+import { OUTCOME_TEXT, outcome as outcomeOf, type Outcome } from "./verify.ts";
 import type { ProviderId } from "./providers/types.ts";
 const PROVIDER_LABEL = (p: ProviderId) => PROVIDERS[p]?.label ?? p;
 import { Focus } from "./focus.ts";
@@ -28,6 +33,10 @@ const args = new Set(process.argv.slice(2));
 const VOICE = !args.has("--text");
 // Which models Blink may think with: none (native commands only), local, cloud, or a mix. See src/intelligence.ts.
 const INTEL = await loadIntelligence({ noAgent: args.has("--no-agent") });
+// Local Only and native modes: this process refuses any network request that isn't to this Mac (src/netguard.ts),
+// and speech must be recognised on the Mac.
+const LOCAL_ONLY = INTEL.cfg.mode === "local" || INTEL.cfg.mode === "native";
+if (LOCAL_ONLY && process.env.BLINK_NETWORK_GUARD !== "0") installLocalOnlyGuard();
 const SILENCE_MS = Number(process.env.BLINK_SILENCE_MS ?? 550);
 const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
 // ptt: hold the push-to-talk key (Right Option by default) while you talk (exact, never hears what isn't for it). wake: always listening, acts only on "Blink, …".
@@ -138,7 +147,7 @@ async function takeSnapshot(text: string): Promise<{ snap?: Reply; waitedMs: num
   if (!prefetch) return { waitedMs: Date.now() - t, note: "skipped (terminal in front)" };
   const p = prefetch.snap;
   prefetch = null;
-  const snap = await Promise.race([p, new Promise<undefined>((r) => setTimeout(r, 300))]);
+  const snap = await Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), 300))]);
   const note = snap?.ok ? `${snap.app} ${snap.ms}ms` : snap ? `failed: ${snap.error}` : "not back within 300ms";
   return { snap: snap?.ok ? snap : undefined, waitedMs: Date.now() - t, note };
 }
@@ -173,6 +182,7 @@ type Audit = {
   session: string; ts: string; input: Heard["input"]; text: string; path: "fast" | "model" | "none" | "ignored" | "stop"; ok: boolean; result?: string; error?: string;
   provider?: string; local?: boolean; route?: { mode: string; tier: string; level: number; skipped?: string[]; note?: string; attempts: { provider: string; model: string; tier: string; ok: boolean; why?: string }[] };
   tokens?: { input: number; output: number }; costSource?: string; invalidToolCalls?: number; retries?: number; cancelled?: boolean; limit?: string; providerError?: { kind: string; message: string };
+  task?: ReturnType<typeof taskRecord>; outcome?: Outcome;
   fastTried?: { label: string; error?: string }; merged?: string; superseded?: boolean;
   frontApp?: string; namedApp?: string; model?: string; smart?: boolean; costUsd?: number; waitedForYouMs?: number; preRead?: { app: string; chars: number; ms: number; ok: boolean };
   speech?: { spokeMs: number; endpointMs: number };
@@ -192,10 +202,14 @@ const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 let inflight = 0;
 async function handle(h: Heard) {
   inflight++;
-  try { await run(h); } catch (err) { console.error("request failed:", err); } finally { inflight--; }
+  const task = new Task(h.text);
+  const untrack = track(task);
+  try { await run(h, task); }
+  catch (err) { console.error(`request failed: ${redact(String((err as Error)?.message ?? err)).slice(0, 300)}`); native.hud("Something went wrong. Blink stopped this command.", "error"); }
+  finally { untrack(); inflight--; }
 }
 
-async function run(h: Heard) {
+async function run(h: Heard, task: Task) {
   const t0 = Date.now(), p0 = performance.now();
   const stopped = h.lastPartial ?? t0;
   const front = String((await native.call("frontmost")).name ?? "");
@@ -270,11 +284,11 @@ async function run(h: Heard) {
     native.hud(plan.label, "fast");
     const routeMs = Math.round(performance.now() - p0);
     const epoch = stopEpoch;
-    const run = await executePlan(plan, { native, focus, browser: currentBrowser(h.text, front), app: currentApp(front), dry: DRY, stopped: () => epoch !== stopEpoch, t0: p0 });
+    const run = await executePlan(plan, { native, focus, browser: currentBrowser(h.text, front), app: currentApp(front), dry: DRY, stopped: () => epoch !== stopEpoch || task.cancelled, t0: p0, task, userCommand: h.text });
     attempted.push(...run.steps);
     if (run.switchedTab !== undefined) {
       native.hud(run.label, "done");
-      writeAudit({ ...base, path: "fast", ok: true, result: run.label, steps: run.steps, t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
+      writeAudit({ ...base, path: "fast", ok: true, result: run.label, steps: run.steps, outcome: run.outcome, task: taskRecord(task), t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0), afterStoppedMs: Date.now() - stopped } });
       console.log(`⚡ ${run.label}  ${dim(`${spoke}act ${Math.round(performance.now() - p0)}ms`)}`);
       return;
     }
@@ -282,9 +296,10 @@ async function run(h: Heard) {
     const doneMs = Math.round(performance.now() - p0) - waited;
     const after = Date.now() - stopped - waited;
     if (!brains || !handOff(run)) {
-      native.hud(error ? `${plan.label}: ${error}` : plan.label, error ? "error" : "done");
-      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps: run.steps, waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
-      console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped`)}`);
+      const note = run.outcome === "already_satisfied" ? " (already like that)" : run.outcome === "failed" && !error ? " didn't take effect" : "";
+      native.hud(error ? `${plan.label}: ${error}` : `${plan.label}${note}`, error ? "error" : "done");
+      writeAudit({ ...base, path: "fast", ok: !error, error, result: plan.label, steps: run.steps, outcome: run.outcome, task: taskRecord(task), waitedForYouMs: waited || undefined, t: { routeMs, actionsDoneMs: doneMs, afterStoppedMs: after } });
+      console.log(`${error ? "✕" : "⚡"} ${plan.label}${error ? `: ${error}` : ""}  ${dim(`${spoke}act ${doneMs}ms = ${sec(after)} after you stopped · ${OUTCOME_TEXT[run.outcome]}`)}`);
       return;
     }
     // The fast path never fails you: anything it can't do goes to a model with the same words.
@@ -300,7 +315,7 @@ async function run(h: Heard) {
   const forDesktop = DESKTOP.test(h.text);
   const delegating = PARALLEL.test(h.text) && (h.text.match(/\b(chrome|opera|safari|arc|firefox|brave|edge|finder|notes|slack)\b/gi) ?? []).length >= 2; // a split-up job only needs delegating
   const tier = tierFor(h.text, { canvasOpen, desktop: forDesktop, delegating });
-  const decision = brains.decide(tier);
+  const decision = brains.decide(tier, [], {});
   const routeInfo: NonNullable<Audit["route"]> = { mode: brains.cfg.mode, tier: decision.tier, level: decision.level, note: decision.note,
     skipped: decision.skipped.length ? decision.skipped.map((x) => `${x.target.provider}:${x.target.model}: ${x.reason}`) : undefined, attempts: [] };
   const refuse = (why: string) => {
@@ -308,59 +323,34 @@ async function run(h: Heard) {
     console.log(`✕ ${h.text}  →  ${why}`);
     writeAudit({ ...base, path: "none", ok: false, error: why, fastTried, route: routeInfo, steps: attempted, t: { routeMs: Math.round(performance.now() - p0), actionsDoneMs: 0, afterStoppedMs: Date.now() - stopped } });
   };
-  // A paid model after a local one that couldn't run: asked first, unless the user chose automatic fallback.
-  const approved = async (c: Candidate, why: string) => {
-    if (!c.upgrade || brains!.cfg.fallback === "auto") return true;
-    const answer = await ask(`${why}. Use ${PROVIDER_LABEL(c.provider)} ${c.model} instead? It's a paid cloud model.`);
-    return /^yes[.!]?$/i.test(answer.trim());
-  };
-  let cand = decision.candidates[0];
-  if (!cand) { refuse(decision.refused ?? "No model can do that"); return; }
-  if (!(await approved(cand, decision.skipped[0] ? `${decision.skipped[0].target.model} isn't available (${decision.skipped[0].reason})` : "The local model isn't available"))) { refuse("Stayed local: no cloud request was made"); return; }
-  let eng = brains.engine(cand);
-  eng.canvasOpen = canvasOpen;
   if (SCOLD.test(h.text)) { // the pout goes up the moment you finish, no model in the way
     const [w, ht] = (process.env.BLINK_SCREEN ?? "1920x1080").split("x").map(Number);
     void native.call("draw", { ttl: 8000, items: [{ type: "sticker", name: "pout", say: "boohoo", x: Math.round(w / 2 - 230), y: Math.round(ht / 2 - 160), size: 230 }] });
   }
   native.hud(h.text, "command");
-  eng.prewarmFor(h.text); // helpers start now, while the main agent is still planning
   const me = { text: h.text, final: h.final, superseded: false, stopped: false };
   lastClaude = me;
   // Questions about a page: read it now, in parallel with the snapshot, so the model can answer in one call.
   const target = namedApp(h.text) ?? currentApp(front);
   const pageP = !forDesktop && target && BROWSERS.test(target) && QUESTION.test(h.text) && !/\b(go to|open|search for)\b/i.test(h.text)
     ? native.call("text", { app: target, max: 6000, settle: true }, 3500) : undefined;
+  const first = brains.decide(tier, [], {}).candidates[0];
+  if (first && !first.upgrade) brains.engine(first).prewarmFor(h.text); // helpers start now, while the main agent is still planning
   // "show me my desktop and…": windows go away and the icons are read now, so the model can draw straight away
-  const desktopP = forDesktop && !DRY ? eng.scanDesktop() : undefined;
+  const desktopP = forDesktop && !DRY && first && !first.upgrade ? brains.engine(first).scanDesktop() : undefined;
   const [look, page, situ, desktop] = await Promise.all([forDesktop ? { snap: undefined, waitedMs: 0, note: "" } : takeSnapshot(h.text), pageP, situation(h.text, front), desktopP]);
+  if (task.cancelled) { refuse("Stopped"); return; }
   const sentPerf = performance.now();
   const ctx = { snapshot: desktop ? undefined : look.snap, page, currentApp: target, situation: situ, desktop };
-  let s = await eng.send(h.text, ctx, tier !== "fast", false, cand.model);
+  const mr = await runModelTask({ brains, task, tier, command: h.text, ctx, retryCtx: { currentApp: target, situation: situ }, ask,
+    prepare: (e) => { e.canvasOpen = canvasOpen; }, log: (m) => console.log(dim(`   ${m}`)) });
+  routeInfo.attempts = mr.attempts;
+  if (!mr.stats || !mr.engine || !mr.candidate) { refuse(mr.refused ?? "No model can do that"); return; }
+  const eng = mr.engine, cand = mr.candidate;
   canvasOpen = eng.canvasOpen;
-  routeInfo.attempts.push({ provider: cand.provider, model: cand.model, tier: cand.tier, ok: s.ok, why: s.providerError?.kind ?? s.limit });
-  // One more try at most: a stronger tier when the model gave up, the next provider when this one failed.
-  // Never after a stop, a block, an approved action or an action whose outcome is unknown.
-  const gaveUp = s.ok && GAVE_UP.test(s.result ?? "");
-  if (!me.superseded && !me.stopped && safeToRetry(s) && !s.limit && (gaveUp || s.providerError)) {
-    const nextTier = gaveUp && tier === "fast" ? "smart" : tier;
-    const next = brains.decide(nextTier, [cand]).candidates[0];
-    const why = gaveUp ? `${cand.model} couldn't do it` : `${cand.model} failed (${s.providerError!.message.slice(0, 80)})`;
-    if (next && (await approved(next, why))) {
-      console.log(dim(`   ${why}; trying ${next.provider} ${next.model}`));
-      const first = s;
-      const offset = Math.round(performance.now() - sentPerf);
-      const done = first.trace.steps.filter((x) => x.ok).map((x) => `${x.action} ${x.target}`.trim()).slice(0, 12);
-      eng = brains.engine(next);
-      eng.canvasOpen = canvasOpen;
-      s = await eng.send(`${h.text}\n\n(A first try ended with: "${String(first.result).slice(0, 300)}".${done.length ? ` Already done, don't repeat: ${done.join("; ")}.` : ""} Try harder: use the site's search, open the most relevant page and read it, try a second route before giving up.)`,
-        { currentApp: target, situation: situ }, nextTier !== "fast", false, next.model);
-      canvasOpen = eng.canvasOpen;
-      routeInfo.attempts.push({ provider: next.provider, model: next.model, tier: next.tier, ok: s.ok, why: s.providerError?.kind ?? s.limit });
-      s = merge(first, s, offset);
-      cand = next;
-    }
-  }
+  if (task.cancelled) me.stopped = true;
+  let s = mr.stats;
+  if (mr.first) s = merge(mr.first, s, Math.round((s.trace.calls[0]?.at ?? 0)));
   const end = performance.now();
   const actionsDone = s.actionsDoneAt ?? end;
   const afterStopped = Math.round(Date.now() - (end - actionsDone) - stopped - s.waitedForUserMs);
@@ -376,7 +366,8 @@ async function run(h: Heard) {
     t: { routeMs: Math.round(sentPerf - p0 - look.waitedMs), snapshotWaitMs: look.waitedMs, snapshot: look.note, ttftMs: s.ttftMs,
       firstActionMs: fromStart(s.firstActionAt), actionsDoneMs: fromStart(actionsDone)!, replyMs: fromStart(end), afterStoppedMs: afterStopped },
     modelCalls: s.modelCalls, waitedForYouMs: s.waitedForUserMs ? Math.round(s.waitedForUserMs) : undefined,
-    steps: [...attempted.map(x => ({ ...x, route: "deterministic" })), ...s.trace.steps.map((x) => ({ ...x, at: x.at + shift }))],
+    steps: [...attempted.map(x => ({ ...x, route: "deterministic" })), ...s.trace.steps.map((x) => ({ ...x, at: x.at + shift }))], task: taskRecord(task),
+    outcome: modelOutcome(s, task),
     looks: s.trace.looks.map((x) => ({ ...x, at: x.at + shift })),
     calls: s.trace.calls.map((c) => ({ at: c.at + shift, ttft: c.ttft, end: c.end === undefined ? undefined : c.end + shift })),
   });
@@ -389,6 +380,24 @@ async function run(h: Heard) {
     ` · first action ${fromStart(s.firstActionAt) ?? "–"}ms · done ${fromStart(actionsDone)}ms = ${sec(afterStopped)} after you stopped · ${cost}`));
   for (const f of failed) console.log(dim(`   step failed: ${f.action} ${f.target}: ${f.error}`));
   if (!s.ok) native.hud(`Failed: ${s.result}`, "error");
+}
+
+// The task's action record for the audit log: what was asked, what ran, what was confirmed and what's unknown.
+// No arguments or typed text, only action names and short targets.
+function taskRecord(t: Task) {
+  return { id: t.id, attempts: t.attempts.map((a) => ({ id: a.id, provider: a.provider, model: a.model, tier: a.tier })), startedLocal: t.startedLocal, declined: t.declined || undefined,
+    cancelled: t.cancelled || undefined, actions: t.actions.map((a) => ({ id: a.id, action: a.action, target: a.target.slice(0, 60), status: a.status, approval: a.approval, verification: a.verification })) };
+}
+
+// A model request's outcome: from its actions, and never "completed" from the model's word alone. Its actions are
+// unverified unless a check ran; an answer to a question with no action counts as completed if the model answered.
+function modelOutcome(s: TurnStats, t: Task): Outcome {
+  if (t.cancelled || s.cancelled) return "cancelled";
+  if (t.uncertain) return "unknown";
+  if (s.blocked) return t.actions.some((a) => a.status === "dispatched" || a.status === "verified_success") ? "partial" : "blocked";
+  if (!s.ok) return t.actions.some((a) => a.status === "dispatched") ? "partial" : "failed";
+  if (!t.actions.length) return "completed"; // an answer, with nothing to do on screen
+  return outcomeOf(t.actions.map((a) => ({ ok: a.status !== "verified_failed", check: a.verification === "verified" ? "verified" : a.verification === "failed" ? "failed" : "unverified" })));
 }
 
 // Two attempts at one request, as one audit row: every step and model call kept, costs added (unknown stays unknown).
@@ -420,6 +429,7 @@ async function stopAll(h: Heard) {
   const at = Date.now();
   stopEpoch++;
   void native.call("halt"); // blinkd drops any action it received before this moment
+  cancelAll(); // every running task: its engines, helpers, retries and fallbacks all check this
   if (pendingConfirm) pendingConfirm("no, stop");
   const busy = brains?.busy();
   if (busy && lastClaude) lastClaude.stopped = true;
@@ -519,7 +529,7 @@ native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.
 if (VOICE) {
   console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
   const [r, werr] = await Promise.all([
-    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE }, 120000),
+    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE, onDeviceOnly: LOCAL_ONLY && process.env.BLINK_STT !== "whisper" }, 120000),
     process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
   ]);
   if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
