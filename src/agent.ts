@@ -1,7 +1,8 @@
 // The slow path: a warm Claude session (Agent SDK) that plans with Mac-control tools.
 // Built for latency: one session kept open, warmed at boot, thinking off, and a single `do` tool that runs a whole
 // sequence of steps per model call, so a command usually costs one round trip instead of one per click.
-import { query, tool, createSdkMcpServer, type SDKUserMessage, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { query, createSdkMcpServer, type SDKUserMessage, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { defineTool, toSdkTool, type BlinkTool, type ToolGroup } from "./tools.ts";
 import { z } from "zod";
 import { modelRoute, type Step as AuditStep } from "./trace.ts";
 import type { Native, Reply } from "./native.ts";
@@ -186,6 +187,15 @@ export function fenced(target: string | undefined, command: string): string | nu
 }
 
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: typeof obj === "string" ? obj : JSON.stringify(obj) }] });
+
+// Which tools a model is offered depends on its group: every tool-capable model gets "core", "vision" needs a vision
+// model and screenshots allowed for that provider, "creative" and "parallel" need a capable model.
+export const TOOL_GROUPS: Record<string, ToolGroup> = {
+  do: "core", snapshot: "core", read_page: "core", highlight: "core", switch_tab: "core", find_text: "core", apps: "core",
+  chrome_profiles: "core", tile: "core", confirm: "ask", remember: "memory",
+  look: "vision", click: "vision", drag: "vision", handwrite: "vision",
+  canvas: "creative", canvas_hide: "creative", draw: "creative", desktop: "creative", parallel: "parallel",
+};
 
 const Step = z.object({
   action: z.enum(["press", "set_value", "type", "key", "open_app", "open_url", "applescript", "wait"]),
@@ -434,10 +444,10 @@ export class Agent {
   }
 
   // Blink's tools: used by its own Claude session, and served to other MCP clients by src/mcp.ts
-  tools() {
+  tools(): BlinkTool[] {
     const app = z.string().optional().describe("App name; omit for the frontmost app");
-    return [
-      tool("do", "Run a sequence of actions in order, in one call. Stops at the first failure and reports every result.",
+    const list = [
+      defineTool("do", "Run a sequence of actions in order, in one call. Stops at the first failure and reports every result.",
         { steps: z.array(Step).min(1), done: z.boolean().describe("true if these steps complete the user's command") },
         async ({ steps, done }) => {
           const results: unknown[] = [];
@@ -455,7 +465,7 @@ export class Agent {
           if (done && allOk && !this.stats.actionsDoneAt) { this.stats.actionsDoneAt = performance.now(); this.onActionsDone(this.stats); }
           return text(results);
         }),
-      tool("snapshot", "List the buttons, fields and text of an app's front window as [ref] lines, plus its menus.", { app },
+      defineTool("snapshot", "List the buttons, fields and text of an app's front window as [ref] lines, plus its menus.", { app },
         async (a) => {
           const fence = fenced(a.app, this.command);
           if (fence) return text({ ok: false, error: fence });
@@ -466,7 +476,7 @@ export class Agent {
           this.stats.trace.looks.push({ tool: "snapshot", app: String(r.app ?? a.app ?? ""), at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at) });
           return text(r.ok ? `${r.app} — ${r.window}\n${r.tree}` : r);
         }, { annotations: { readOnlyHint: true } }),
-      tool("read_page", "Read the visible text of an app's front window: in a browser, the page's text, headings and links, plus its URL. Use it to find or answer things on screen.", { app },
+      defineTool("read_page", "Read the visible text of an app's front window: in a browser, the page's text, headings and links, plus its URL. Use it to find or answer things on screen.", { app },
         async (a) => {
           const fence = fenced(a.app, this.command);
           if (fence) return text({ ok: false, error: fence });
@@ -477,12 +487,12 @@ export class Agent {
           this.stats.trace.looks.push({ tool: "read_page", app: String(r.app ?? a.app ?? ""), at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at), chars: r.chars as number });
           return text(r.ok ? `${r.app} — ${r.window}${r.url ? ` — ${r.url}` : ""}\n${r.text}${r.truncated ? "\n[truncated]" : ""}` : r);
         }, { annotations: { readOnlyHint: true } }),
-      tool("highlight", "Draw labelled boxes on screen around things you found or want to point at, by [ref] from a snapshot. Use it when the user asks to find, show or point at something.",
+      defineTool("highlight", "Draw labelled boxes on screen around things you found or want to point at, by [ref] from a snapshot. Use it when the user asks to find, show or point at something.",
         { items: z.array(z.object({ ref: z.string(), label: z.string().optional() })).min(1) },
         async ({ items }) => { this.mark(`highlight ${items.length}`); return text(await this.traced("highlight", "", () => this.native.call("highlight", { items }))); }),
-      tool("switch_tab", "Switch to an already-open browser tab whose title matches the words given.", { query: z.string(), app },
+      defineTool("switch_tab", "Switch to an already-open browser tab whose title matches the words given.", { query: z.string(), app },
         async (a) => { this.mark(`switch_tab ${a.query}`); return text(await this.traced("switch_tab", a.query, () => this.native.call("switch_tab", { ...a, agent: "claude" }))); }),
-      tool("find_text", "Find text anywhere in an app's front window (e.g. a sender, a button label, a word in a chat or page), scroll the first match into view if needed, and draw a box around every match on screen. Returns the matches.",
+      defineTool("find_text", "Find text anywhere in an app's front window (e.g. a sender, a button label, a word in a chat or page), scroll the first match into view if needed, and draw a box around every match on screen. Returns the matches.",
         { query: z.string(), app, label: z.string().optional().describe("short label shown on the boxes") },
         async (a) => {
           const fence = fenced(a.app, this.command);
@@ -493,7 +503,7 @@ export class Agent {
           this.stats.trace.looks.push({ tool: "find_text", app: String(r.app ?? a.app ?? ""), at: Math.round(at - this.sentAt), ms: Math.round(performance.now() - at) });
           return text(r);
         }),
-      tool("confirm", "Ask the user a one-line question and wait for the spoken answer: yes/no before anything irreversible, or a choice (give options, e.g. Chrome profile names). Returns what they said.",
+      defineTool("confirm", "Ask the user a one-line question and wait for the spoken answer: yes/no before anything irreversible, or a choice (give options, e.g. Chrome profile names). Returns what they said.",
         { question: z.string(), options: z.array(z.string()).max(5).optional() },
         async ({ question, options }) => {
           this.mark(`confirm ${question}`);
@@ -504,7 +514,7 @@ export class Agent {
           this.stats.waitedForUserMs += performance.now() - asked; // your thinking time is not Blink's latency
           return text({ answer });
         }),
-      tool("remember", "Save a lasting fact or preference the user taught you (names, profiles, where things are, how they like things). It is loaded in every future session.",
+      defineTool("remember", "Save a lasting fact or preference the user taught you (names, profiles, where things are, how they like things). It is loaded in every future session.",
         { fact: z.string() },
         async ({ fact }) => {
           mkdirSync(path.dirname(MEMORY), { recursive: true });
@@ -512,9 +522,9 @@ export class Agent {
           this.native.hud(`Remembered: ${fact.slice(0, 50)}`, "done");
           return text({ ok: true });
         }),
-      tool("chrome_profiles", "List Google Chrome profiles: directory, name and signed-in email.", {},
+      defineTool("chrome_profiles", "List Google Chrome profiles: directory, name and signed-in email.", {},
         async () => text(chromeProfiles()), { annotations: { readOnlyHint: true } }),
-      tool("canvas", "Show the full-screen canvas and draw or update a diagram (Mermaid). Send the whole diagram each time.",
+      defineTool("canvas", "Show the full-screen canvas and draw or update a diagram (Mermaid). Send the whole diagram each time.",
         { mermaid: z.string().optional(), title: z.string().optional(), subtitle: z.string().optional(), notes: z.array(z.string()).max(5).optional().describe("gaps, risks or missing pieces you noticed") },
         async (a) => {
           this.mark("canvas");
@@ -524,12 +534,12 @@ export class Agent {
           if (r.ok) { this.canvasOpen = true; if (!this.stats.actionsDoneAt) { this.stats.actionsDoneAt = performance.now(); this.onActionsDone(this.stats); } }
           return text(r.ok ? { ok: true } : { ok: false, error: r.error });
         }),
-      tool("canvas_hide", "Hide the canvas.", {}, async () => { this.canvasOpen = false; return text(await this.traced("canvas", "hide", () => this.native.call("canvas", { action: "hide" }))); }),
-      tool("apps", "List running apps.", {}, async () => text(await this.native.call("apps")), { annotations: { readOnlyHint: true } }),
-      tool("look", "See an app's front window as an image. Coordinates you then give click, drag, handwrite and draw (with app) are pixels in the latest image. region [x,y,w,h] (pixels of the last look) shows that part enlarged, for small or distorted text.",
+      defineTool("canvas_hide", "Hide the canvas.", {}, async () => { this.canvasOpen = false; return text(await this.traced("canvas", "hide", () => this.native.call("canvas", { action: "hide" }))); }),
+      defineTool("apps", "List running apps.", {}, async () => text(await this.native.call("apps")), { annotations: { readOnlyHint: true } }),
+      defineTool("look", "See an app's front window as an image. Coordinates you then give click, drag, handwrite and draw (with app) are pixels in the latest image. region [x,y,w,h] (pixels of the last look) shows that part enlarged, for small or distorted text.",
         { app: z.string(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional() },
         async ({ app, region }) => this.look(app, region), { annotations: { readOnlyHint: true } }),
-      tool("click", "Click at a point in the last look at this app (image pixels), or at several points in order (points). Optionally type text right after (into the field clicked) and press Enter. Returns a fresh look.",
+      defineTool("click", "Click at a point in the last look at this app (image pixels), or at several points in order (points). Optionally type text right after (into the field clicked) and press Enter. Returns a fresh look.",
         { app: z.string(), x: z.number().optional(), y: z.number().optional(), points: z.array(z.tuple([z.number(), z.number()])).optional(), double: z.boolean().optional(), type: z.string().optional(), enter: z.boolean().optional(), what: z.string().optional().describe("a few words on what you're clicking") },
         async ({ app, x, y, points, double, type, enter, what }) => {
           const pts = (points ?? (x !== undefined && y !== undefined ? [[x, y] as [number, number]] : [])).map((p) => this.toScreen(app, p[0], p[1]));
@@ -547,7 +557,7 @@ export class Agent {
           }
           return r.ok ? this.lookAfter(app, enter ? 700 : 350) : text(r);
         }),
-      tool("drag", "Drag from one point to another in the last look at this app (image pixels): sliders, moving tiles, drag-and-drop.",
+      defineTool("drag", "Drag from one point to another in the last look at this app (image pixels): sliders, moving tiles, drag-and-drop.",
         { app: z.string(), from: z.tuple([z.number(), z.number()]), to: z.tuple([z.number(), z.number()]) },
         async ({ app, from, to }) => {
           const a = this.toScreen(app, from[0], from[1]), b = this.toScreen(app, to[0], to[1]);
@@ -558,7 +568,7 @@ export class Agent {
           const r = await this.traced("drag", app, () => this.native.call("mouse", { action: "drag", x: a[0], y: a[1], to: b, app, agent: this.name, label: "drag" }));
           return r.ok ? this.lookAfter(app, 350) : text(r);
         }),
-      tool("handwrite", "Write text by hand with the mouse, like a person with a pen, inside a box in the last look at this app (image pixels): handwriting and drawing captchas, signature pads.",
+      defineTool("handwrite", "Write text by hand with the mouse, like a person with a pen, inside a box in the last look at this app (image pixels): handwriting and drawing captchas, signature pads.",
         { app: z.string(), text: z.string(), x: z.number(), y: z.number(), w: z.number(), h: z.number() },
         async ({ app, text: words, x, y, w, h }) => {
           // only write where the user can see: a box running past the window edge would put strokes off the page
@@ -580,7 +590,7 @@ export class Agent {
           });
           return result.ok ? this.lookAfter(app, 300) : text(result);
         }),
-      tool("draw", `Draw on top of the whole screen, no canvas: hand-drawn lines and shapes, arrows, rings around things, notes and speech bubbles. Coordinates are screen points (the screen is about ${process.env.BLINK_SCREEN ?? "1920x1080"}), or pixels of the last look when app is given.
+      defineTool("draw", `Draw on top of the whole screen, no canvas: hand-drawn lines and shapes, arrows, rings around things, notes and speech bubbles. Coordinates are screen points (the screen is about ${process.env.BLINK_SCREEN ?? "1920x1080"}), or pixels of the last look when app is given.
 Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech bubble text}; note {x,y,w?,title?,text} (paper note, written by hand); arrow {from:[x,y], to:[x,y], bend?}; ring {x,y,w,h} (circles something); bubble {x,y,text,tail?:[x,y]}; write {x,y,w?,text,size?} (handwriting); path {d: SVG path in a local box, x, y, scale?, color?, fill?}. They are drawn in order, like someone sketching.`,
         { items: z.array(z.object({ type: z.enum(["path", "arrow", "ring", "note", "bubble", "text", "write", "sticker"]), name: z.string().optional(), say: z.string().optional(), fill: z.string().optional(), d: z.string().optional(), x: z.number().optional(), y: z.number().optional(),
             w: z.number().optional(), h: z.number().optional(), scale: z.number().optional(), color: z.string().optional(), width: z.number().optional(),
@@ -608,7 +618,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           this.native.hud(this.label("Drawing"), "agent");
           return text(await this.traced("draw", app ?? "", () => this.native.call("draw", { items: marks, ttl, clear })));
         }),
-      tool("tile", "Put apps' front windows side by side, left to right in the order given (opens them first if needed).",
+      defineTool("tile", "Put apps' front windows side by side, left to right in the order given (opens them first if needed).",
         { apps: z.array(z.string()).min(2).max(3) },
         async ({ apps }) => {
           for (const a of apps) { const ask = this.profileQuestion(a); if (ask) return text({ ok: false, error: ask }); }
@@ -617,14 +627,14 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           await new Promise((r) => setTimeout(r, 500));
           return text(await this.traced("tile", apps.join(" | "), () => this.native.call("tile", { apps })));
         }),
-      tool("desktop", "show: true hides every window so the desktop shows, and returns each desktop icon's name, centre on screen and, for folders, what's inside (counts, kinds, a few names). show: false brings the windows back.",
+      defineTool("desktop", "show: true hides every window so the desktop shows, and returns each desktop icon's name, centre on screen and, for folders, what's inside (counts, kinds, a few names). show: false brings the windows back.",
         { show: z.boolean() },
         async ({ show }) => {
           if (DRY) return text({ ok: true, dry: true });
           if (!show) return text(await this.traced("show_desktop", "off", () => this.native.call("show_desktop", { on: false })));
           return text(await this.scanDesktop());
         }),
-      ...(this.app ? [] : [tool("parallel", "Do two or three tasks at the same time, each in its own app (e.g. Google Chrome and Opera GX) by its own helper. Opens each url, puts the windows side by side so the user can watch, and waits for all of them. Write each task as a full instruction to the helper.",
+      ...(this.app ? [] : [defineTool("parallel", "Do two or three tasks at the same time, each in its own app (e.g. Google Chrome and Opera GX) by its own helper. Opens each url, puts the windows side by side so the user can watch, and waits for all of them. Write each task as a full instruction to the helper.",
         { tasks: z.array(z.object({ app: z.string(), url: z.string().optional(), task: z.string() })).min(2).max(3) },
         async ({ tasks }) => {
           if (this.stats.blocked) return text({ ok: false, error: this.stats.blocked });
@@ -654,11 +664,12 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           return text(results.join("\n"));
         })]),
     ];
+    return list.map((t) => ({ ...t, group: TOOL_GROUPS[t.name] ?? "core" }));
   }
 
   start() {
     const tools = this.tools();
-    const server = createSdkMcpServer({ name: "mac", version: "0.2.0", tools });
+    const server = createSdkMcpServer({ name: "mac", version: "0.3.0", tools: tools.map(toSdkTool) });
     this.gen = {};
     const gen = this.gen;
     this.costSoFar = 0;
