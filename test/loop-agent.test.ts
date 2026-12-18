@@ -273,6 +273,20 @@ test("intent mode: a small local model's steps run only when every target is the
   assert.equal(ground("write my password here", [{ action: "type_text", value: "hunter2" }]).ok, false, "typed text must be dictated");
   assert.equal(ground("make the text bigger", [{ action: "close_tab", value: "" }]).ok, false, "an action nobody asked for");
   assert.equal(ground("what apps are running", [{ action: "answer_question", value: "" }]).ok, false);
+  // Measured on qwen3:0.6b: "what apps are running?" came back as a web search for those words. A question is answered
+  // by the tool loop, never turned into an action.
+  assert.equal(ground("what apps are running?", [{ action: "web_search", value: "apps running" }]).ok, false);
+  assert.equal(ground("is gmail open in a tab?", [{ action: "switch_tab", value: "gmail" }]).ok, false);
+  assert.equal(ground("can you open notes?", [{ action: "open_app", value: "Notes" }]).ok, true, "a polite request is still a request");
+});
+test("intent mode isn't tried for a question: no structured call, straight to the tool loop", async () => {
+  const { native } = fakeNative();
+  const formats: boolean[] = [];
+  const { p } = scripted([(req) => { formats.push(!!req.format); return { toolCalls: [{ id: "a1", name: "apps", arguments: {} }] }; }, (req) => { formats.push(!!req.format); return { text: "Safari and Finder." }; }], { size: 5e8 });
+  const s = await new LoopAgent(native, focus, { provider: p, models: { fast: "m" } }).send("what apps are running?");
+  assert.deepEqual(formats, [false, false]);
+  assert.equal(s.intent, undefined);
+  assert.equal(s.result, "Safari and Finder.");
 });
 
 test("intent mode runs a grounded plan through the native executor, and hands anything else to the tool loop", async () => {

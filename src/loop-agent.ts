@@ -11,7 +11,7 @@ import { available, recordFailure, recordSuccess } from "./providers/health.ts";
 import { canSpend, costOf, limits, recordUsage, reserve, worstCase, type CostSource } from "./providers/usage.ts";
 import { isCloudModelName } from "./providers/registry.ts";
 import type { Task } from "./task.ts";
-import { extractIntent, ground } from "./intent.ts";
+import { extractIntent, ground, isQuestion } from "./intent.ts";
 import { executePlan, handOff } from "./fastrun.ts";
 import { OllamaProvider } from "./providers/ollama.ts";
 
@@ -175,7 +175,7 @@ export class LoopAgent extends Agent {
     let invalid = 0, retried = false;
     try {
       // Intent mode: a small local model on a quick command translates it into known native steps; Blink runs them.
-      if (lite && local && !smart && !vision && this.llm.id === "ollama" && process.env.BLINK_INTENT !== "0" && task.spend.calls < lim.maxCalls) {
+      if (lite && local && !smart && !vision && this.llm.id === "ollama" && process.env.BLINK_INTENT !== "0" && task.spend.calls < lim.maxCalls && !isQuestion(command)) {
         const done = await this.intentTurn(task, ctx, ctl.signal);
         if (done !== null) final = done;
       }

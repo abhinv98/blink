@@ -41,10 +41,19 @@ const KEY: Partial<Record<IntentAction, string>> = { new_tab: "cmd+t", close_tab
 // invented some.
 const clauses = (said: string) => said.split(/\s*(?:,|\band then\b|\bthen\b|\band\b)\s*/i).filter((x) => x.trim()).length;
 
+// A question wants an answer, not an action: "what apps are running?" must not become a web search for the words.
+// Requests phrased politely ("can you open notes?") are still requests.
+const QUESTION_WORD = /^(?:what|what's|whats|which|who|whose|when|where|why|how|is|are|was|were|does|did|have i|am i|tell me|show me what|show me which|show me how)\b/i;
+export const isQuestion = (said: string) => {
+  const t = said.trim().replace(/^(?:hey |ok |okay )?blink[, ]+/i, "");
+  return QUESTION_WORD.test(t) || (/\?\s*$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t) && !/^please\b/i.test(t));
+};
+
 export type Grounding = { ok: true; plan: Plan } | { ok: false; reason: string; handOff: boolean };
 
 export function ground(said: string, steps: IntentStep[]): Grounding {
   if (!steps.length) return { ok: false, reason: "no steps", handOff: true };
+  if (isQuestion(said)) return { ok: false, reason: "a question: the tool loop answers it", handOff: true };
   if (steps.some((s) => s.action === "answer_question" || s.action === "unsupported")) return { ok: false, reason: "needs the full model loop", handOff: true };
   if (steps.length > clauses(said)) return { ok: false, reason: `${steps.length} steps for a ${clauses(said)}-part command`, handOff: true };
   const s0 = said.toLowerCase();
