@@ -77,13 +77,14 @@ type Row = { prompt?: string; n: number; file: string; endpointMs: number; held:
 const rows: Row[] = [];
 let current = FREE || FILE ? undefined : 0;
 const perPrompt = new Map<number, number>();
+let advance: ReturnType<typeof setTimeout> | undefined;
 
 const lab = spawn(BIN, [...(FILE ? ["--file", FILE] : []), "--out", dir, "--locales", LOCALES.join(","), "--hints", path.join(dir, "hints.txt"),
   ...["--complete", "--incomplete", "--margin"].flatMap((k) => (opt(k) ? [k, opt(k)!] : []))], { stdio: ["pipe", "pipe", "inherit"] });
 const showPrompt = () => {
   if (current === undefined) return;
   if (current >= PROMPTS.length) { finish(); return; }
-  console.log(`\n[${current + 1}/${PROMPTS.length}] Say:  ${PROMPTS[current]}\n        (then press Enter for the next one; s + Enter to skip)`);
+  console.log(`\n[${current + 1}/${PROMPTS.length}] Say:  ${PROMPTS[current]}\n        (it moves on by itself after you've said it; Enter skips)`);
 };
 createInterface({ input: lab.stdout! }).on("line", async (line) => {
   let e: Record<string, any>;
@@ -91,6 +92,9 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   if (e.event === "ready") { console.log(`Listening on ${e.mic ?? e.source} (${e.sampleRate} Hz, ${e.channels} channel${e.channels === 1 ? "" : "s"}). Nothing on the Mac is controlled.`); showPrompt(); }
   if (e.event === "error") console.log(`voice lab: ${e.error}`);
   if (e.event === "hold") process.stdout.write(`   … waiting (sentence looks unfinished${e.word ? `: "${e.word}"` : ""})\n`);
+  if (e.event === "ignored") process.stdout.write(`\x1b[2m   (ignored a quiet sound: ${e.peakDb} dB, ${e.speechMs} ms)\x1b[0m\n`);
+  // More speech straight after an utterance is the rest of the same sentence (it was cut off): stay on this prompt.
+  if (e.event === "speech_start" && advance) { clearTimeout(advance); advance = undefined; }
   if (e.event !== "utterance") return;
   const p = current !== undefined ? PROMPTS[current] : undefined;
   if (current !== undefined) perPrompt.set(current, (perPrompt.get(current) ?? 0) + 1);
@@ -105,6 +109,8 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   const row: Row = { prompt: p, n: e.n, file: e.file, endpointMs: e.endpointMs, held: e.heldForIncomplete, speechMs: e.speechMs, peakDb: e.peakDb, noiseDb: e.noiseDb, clipped: e.clippedSamples, results };
   rows.push(row);
   appendFileSync(path.join(dir, "results.jsonl"), JSON.stringify(row) + "\n");
+  if (current !== undefined && !finished) { if (advance) clearTimeout(advance); advance = setTimeout(() => { advance = undefined; if (current !== undefined) { current++; showPrompt(); } }, 2500); }
+  if (p) console.log(`   for: "${spoken(p)}"`);
   console.log(`   heard (${(e.speechMs / 1000).toFixed(1)} s of speech, ended after ${e.endpointMs} ms of silence${e.heldForIncomplete ? ", waited for the rest" : ""}; level ${e.peakDb} dB, noise ${e.noiseDb} dB${e.clippedSamples ? `, ${e.clippedSamples} clipped samples` : ""}):`);
   for (const [k, r] of Object.entries(results)) console.log(`     ${k.padEnd(13)} ${r.accuracy !== undefined ? `${String(Math.round(r.accuracy * 100)).padStart(3)}%` : "    "}  ${String(r.ms).padStart(5)} ms  "${r.text}"  ${"\x1b[2m"}${r.wouldDo}\x1b[0m`);
 });
@@ -112,7 +118,8 @@ lab.on("exit", () => finish());
 
 if (current !== undefined) createInterface({ input: process.stdin }).on("line", (l) => {
   if (current === undefined) return;
-  if (l.trim() === "s") perPrompt.set(current, -1);
+  if (advance) { clearTimeout(advance); advance = undefined; }
+  if (!perPrompt.has(current)) perPrompt.set(current, -1); // skipped
   current++; showPrompt();
 });
 process.on("SIGINT", () => finish());
@@ -134,8 +141,8 @@ function finish() {
       md.push(`| ${k} | ${Math.round(acc * 100)}% | ${exact}/${xs.length} | ${times[Math.floor(times.length / 2)] ?? "–"} ms |`);
     }
     const cut = [...perPrompt.entries()].filter(([, n]) => n > 1).map(([i]) => PROMPTS[i]);
-    const missed = PROMPTS.filter((_, i) => perPrompt.get(i) === undefined && current !== undefined && i < current);
-    md.push("", `Sentences split in two (cut off early): ${cut.length ? cut.join("; ") : "none"}.`, `Said but not detected: ${missed.length ? missed.join("; ") : "none"}.`);
+    const missed = PROMPTS.filter((_, i) => perPrompt.get(i) === -1);
+    md.push("", `Sentences split in two (cut off early): ${cut.length ? cut.join("; ") : "none"}.`, `Skipped or not detected: ${missed.length ? missed.join("; ") : "none"}.`);
   }
   md.push("", "## Every utterance", "");
   for (const r of rows) md.push(`- ${r.prompt ? `**${spoken(r.prompt)}**` : `#${r.n}`}: ${Object.entries(r.results).map(([k, x]) => `${k}: "${x.text}"${x.accuracy !== undefined ? ` (${Math.round(x.accuracy * 100)}%)` : ""}`).join(" · ")}`);

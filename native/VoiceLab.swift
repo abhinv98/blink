@@ -40,6 +40,7 @@ func now() -> Double { Date().timeIntervalSince1970 * 1000 }
 var file: String?, outDir = NSTemporaryDirectory(), locales = ["en-US", "en-IN"], hints: [String] = []
 var prerollMs = 300, completeMs = 500, incompleteMs = 1500, maxMs = 30000
 var marginDb: Float = 10
+var minPeakDb: Float = -35, minSpeechMs = 300
 var asr = true
 do {
     var a = Array(CommandLine.arguments.dropFirst())
@@ -55,6 +56,7 @@ do {
         case "--incomplete": incompleteMs = Int(v) ?? incompleteMs
         case "--max": maxMs = Int(v) ?? maxMs
         case "--margin": marginDb = Float(v) ?? marginDb
+        case "--min-peak": minPeakDb = Float(v) ?? minPeakDb
         case "--no-asr": asr = false; if !v.isEmpty { a.insert(v, at: 0) } // voice detection only, no recognition
         default: emit(["event": "error", "error": "unknown option \(k)"]); exit(2)
         }
@@ -95,7 +97,7 @@ final class Lab {
     let pending = DispatchGroup()
     let primary = asr ? recogniser(locales.first ?? "en-US") : nil
     var ring: [Float] = [], cur: [Float] = []
-    var speaking = false, streak = 0, silence = 0, held = false, n = 0
+    var speaking = false, streak = 0, silence = 0, held = false, n = 0, speechFrames = 0
     var quiet: [Float] = [], noise: Float = -60, peak: Float = -120, clipped = 0
     var audioMs: Double = 0, speechStart: Double = 0, lastSpeech: Double = 0
     var live: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, box = Box()
@@ -108,12 +110,13 @@ final class Lab {
         var sum: Float = 0
         for x in f { sum += x * x; if abs(x) >= 0.99 { clipped += 1 } }
         let db = 20 * log10(sqrt(sum / Float(f.count)) + 1e-9)
-        let isSpeech = db > max(noise + marginDb, -58)
+        let isSpeech = db > max(noise + marginDb, -45)
         if !speaking {
             ring += f; if ring.count > prerollMs * 16 { ring.removeFirst(ring.count - prerollMs * 16) }
             if isSpeech { streak += 1 } else {
                 streak = 0
-                quiet.append(db); if quiet.count > 150 { quiet.removeFirst() }
+                if db > -100 { quiet.append(db); if quiet.count > 150 { quiet.removeFirst() } } // exact zeros (a Bluetooth mic between words) aren't room noise
+                if quiet.isEmpty { return }
                 let sorted = quiet.sorted(); noise = sorted[Int(Double(sorted.count) * 0.2)]
             }
             if streak >= 3 { begin() }
@@ -121,7 +124,7 @@ final class Lab {
         }
         cur += f
         live?.append(buffer(f[...]))
-        if isSpeech { silence = 0; lastSpeech = audioMs; peak = max(peak, db) } else { silence += 1 }
+        if isSpeech { silence = 0; lastSpeech = audioMs; peak = max(peak, db); speechFrames += 1 } else { silence += 1 }
         let quietMs = silence * 20
         let words = box.get().0.lowercased().split(separator: " ")
         let incomplete = words.isEmpty || dangling.contains(String(words.last!))
@@ -129,8 +132,8 @@ final class Lab {
         if quietMs >= (incomplete ? incompleteMs : completeMs) || audioMs - speechStart >= Double(maxMs) { end(quietMs) }
     }
     private func begin() {
-        speaking = true; streak = 0; silence = 0; held = false; peak = -120; clipped = 0
-        speechStart = audioMs - Double(ring.count) / 16; cur = ring; ring = []
+        speaking = true; streak = 0; silence = 0; held = false; peak = -120; clipped = 0; speechFrames = 3
+        speechStart = audioMs - Double(ring.count) / 16; lastSpeech = audioMs; cur = ring; ring = []
         box = Box()
         if let r = primary {
             let req = SFSpeechAudioBufferRecognitionRequest()
@@ -144,25 +147,27 @@ final class Lab {
         emit(["event": "speech_start", "t": speechStart, "noiseDb": noise])
     }
     private func end(_ quietMs: Int) {
-        speaking = false; n += 1
+        speaking = false
+        // Too quiet or too short to be someone talking into the mic (a cough, a click, a voice across the room).
+        if peak < minPeakDb || speechFrames * 20 < minSpeechMs {
+            task?.cancel(); live = nil; task = nil; cur = []
+            emit(["event": "ignored", "peakDb": Int(peak), "speechMs": speechFrames * 20]); return
+        }
+        n += 1
         let samples = cur, req = live, b = box, idx = n, waited = quietMs, wasHeld = held
         let speechMs = lastSpeech - speechStart, startT = speechStart, pk = peak, nz = noise, clip = clipped
-        let endedAt = now()
+        let endedAt = now(), liveTask = task
         cur = []; live = nil; task = nil
         let path = (outDir as NSString).appendingPathComponent(String(format: "utt-%03d.wav", idx))
         pending.enter()
         fin.async {
             writeWav(samples, path)
             req?.endAudio()
+            let (livePartial, _, _) = b.get()
+            liveTask?.cancel() // one on-device request at a time from here on
             var results: [String: Any] = [:]
-            if asr, let first = locales.first {
-                // The live result for the first locale: final if it arrives within 3 s, else the last partial.
-                let until = now() + 3000
-                while b.get().1 == nil && now() < until { Thread.sleep(forTimeInterval: 0.02) }
-                let (p, f, at) = b.get()
-                results[first] = ["text": f ?? p, "ms": f != nil ? Int(at - endedAt) : -1, "final": f != nil]
-            }
-            for id in locales.dropFirst() where asr {
+            _ = endedAt
+            for id in locales where asr {
                 guard let r = recogniser(id) else { results[id] = ["text": "", "ms": -1, "error": "no on-device model"]; continue }
                 let req = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: path))
                 req.requiresOnDeviceRecognition = true; req.addsPunctuation = false; req.taskHint = .dictation; req.contextualStrings = hints
@@ -173,7 +178,7 @@ final class Lab {
                 _ = done.wait(timeout: .now() + 10)
                 results[id] = ["text": text, "ms": Int(now() - t0)]
             }
-            emit(["event": "utterance", "n": idx, "file": path, "startMs": Int(startT), "speechMs": Int(speechMs), "endpointMs": waited,
+            emit(["event": "utterance", "n": idx, "live": livePartial, "file": path, "startMs": Int(startT), "speechMs": Int(speechMs), "endpointMs": waited,
                   "heldForIncomplete": wasHeld, "peakDb": Int(pk), "noiseDb": Int(nz), "clippedSamples": clip, "results": results])
             self.pending.leave()
         }
