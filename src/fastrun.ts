@@ -48,7 +48,10 @@ export async function executePlan(plan: Plan, o: {
       if (f.switchedTo) steps.push({ action: "focus", target: f.switchedTo, at: Math.round(at - t0), ms: Math.round(performance.now() - at), ok: true });
     }
     const rec = o.task?.begin(s.cmd, target, s.args ?? {});
-    if (rec && "refused" in rec) { error = rec.refused; steps.push({ action: s.cmd, target, at: Math.round(at - t0), ms: 0, ok: false, safety: "blocked", error }); break; }
+    if (rec && "refused" in rec) {
+      if (rec.already) { steps.push({ action: s.cmd, target, at: Math.round(at - t0), ms: 0, ok: true, check: "already", error: "already done: skipped" }); continue; }
+      error = rec.refused; steps.push({ action: s.cmd, target, at: Math.round(at - t0), ms: 0, ok: false, safety: "blocked", error }); break;
+    }
     const b = verify ? await before(o.native, s.cmd, s.args) : {};
     const r: Reply = o.dry ? { id: 0, ok: true, ms: 0 } : await o.native.call(s.cmd, s.args ?? {});
     if (rec) o.task!.finish(rec, r);

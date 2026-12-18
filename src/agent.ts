@@ -430,7 +430,11 @@ export class Agent {
     if (this.stopped) return { id: 0, ok: false, ms: 0, safety: "blocked", error: this.task?.cancelReason ?? "Stopped by the user" };
     if (stats.blocked && this.busy) return { id: 0, ok: false, ms: 0, safety: "blocked", error: stats.blocked };
     const rec = this.task?.begin(action, target, { target, ...args });
-    if (rec && "refused" in rec) { stats.blocked ??= rec.refused; return { id: 0, ok: false, ms: 0, safety: "blocked", error: rec.refused }; }
+    if (rec && "refused" in rec) {
+      // Done in an earlier attempt: skipped, and the model is told so; the rest of the request goes on.
+      if (rec.already) { stats.trace.steps.push({ action, target, route: modelRoute(this.model), at: Math.round(performance.now() - this.sentAt), ms: 0, ok: true, error: "already done: skipped" }); return { id: 0, ok: true, ms: 0, skipped: rec.refused }; }
+      stats.blocked ??= rec.refused; return { id: 0, ok: false, ms: 0, safety: "blocked", error: rec.refused };
+    }
     const at = performance.now(), start = this.sentAt, route = modelRoute(this.model);
     const r = await run();
     if (rec) this.task!.finish(rec, r);
@@ -569,7 +573,7 @@ export class Agent {
           for (let i = 0; i < steps.length; i++) {
             const s = steps[i];
             const r = await this.step(s);
-            results.push(r.ok ? { action: s.action, ok: true, ...(r.result ? { result: r.result } : {}) } : { action: s.action, ok: false, error: r.error });
+            results.push(r.ok ? { action: s.action, ok: true, ...(r.result ? { result: r.result } : {}), ...(r.skipped ? { skipped: r.skipped } : {}) } : { action: s.action, ok: false, error: r.error });
             if (!r.ok) break;
             if (i + 1 < steps.length) await new Promise((r) => setTimeout(r, 25)); // let the app catch up between clicks
           }
