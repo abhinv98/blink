@@ -90,6 +90,23 @@ blink keys delete openai
 
 Suggested model IDs come from each provider's pricing pages on 18 December 2026. Setup lists the models your key can use.
 
+### What has been checked, and how
+
+| Provider | Status for v0.3.0 | Evidence |
+| --- | --- | --- |
+| Ollama | Live verified | Real inference with qwen3:0.6b: the provider benchmark (3 runs of 123 tasks), the Local Only network test, a live Calculator open. Larger models not measured yet. |
+| OpenAI | Compatibility tested | Request and stream handling against a local stand-in server. With a real key, the model list (a free request) includes the suggested gpt-6-luna and gpt-6.1-terra. No paid request has been made. |
+| Gemini | Compatibility tested | As OpenAI, including thought signatures. The live model list includes gemini-3.5-flash-lite and gemini-3.8-flash. No paid request. |
+| Claude | Compatibility tested | Messages API streaming and tool input against a stand-in server; the Agent SDK engine through unit tests. No key on the test Mac, so nothing live. |
+| DeepSeek | Compatibility tested | Reasoning sent back with tools, against a stand-in server. No key. |
+| OpenRouter | Compatibility tested | Reported cost kept, against a stand-in server. No key. |
+| Groq | Experimental | Only the generic OpenAI-compatible tests, plus the rule that drops `messages[].name`. No key. |
+| LM Studio | Experimental | Capability fields parsed in tests; never run against LM Studio itself. |
+| Custom | Compatibility tested | Stream timeouts and cancellation against a stand-in server, through the same OpenAI-compatible adapter the other tests use. When it counts as local (loopback and `BLINK_CUSTOM_LOCAL=1`) is tested in `router.test.ts`. |
+
+"Compatibility tested" means the request format and responses were checked against the provider's documentation and
+a local stand-in; it doesn't prove the provider's real API accepts every request.
+
 Blink can't know whether a cloud model calls tools well until it tries. `blink models <provider> --probe <model> --allow-paid` sends one request of about 200 tokens and records the result.
 
 ### Custom endpoints
@@ -124,8 +141,9 @@ blink config set BLINK_CUSTOM_VISION gemini:gemini-3.8-flash
 | `BLINK_MAX_TASK_SECONDS` | seconds per command | 180 |
 | `BLINK_ALLOW_UNKNOWN_PRICE` | allow models with no known price while limits are set | off |
 | `BLINK_PRICES` | your own prices, `{"groq:model":{"inPerM":0.1,"outPerM":0.3}}` | none |
+| `BLINK_PAID_WARMUP` | `1` lets the Claude engine send a warm-up request at start (faster first command, costs a little), within the limits above | off |
 
-Each paid request is checked against the limits before it is sent. Costs come from, in order: the provider's own report (OpenRouter), the Claude SDK's report, list prices copied from the provider's pricing page (OpenAI, Gemini, DeepSeek, Claude, 18 December 2026), or your `BLINK_PRICES`. Otherwise the cost is shown as unknown, and with limits set such a model isn't used. Local models cost nothing in API fees; Blink still records their time and tokens.
+Each paid request is checked against the limits before it is sent, with its worst-case cost reserved while it runs so requests in flight can't add up past a limit, and each finished call is written to the ledger at once. Limits count the whole command, across retries, fallbacks and helpers. The Claude Agent SDK reports cost only when its turn ends, so a Claude command can go over the per-command limit by up to one call. Costs come from, in order: the provider's own report (OpenRouter), the Claude SDK's report, list prices copied from the provider's pricing page (OpenAI, Gemini, DeepSeek, Claude, 18 December 2026), or your `BLINK_PRICES`. Otherwise the cost is shown as unknown, and with limits set such a model isn't used. Local models cost nothing in API fees; Blink still records their time and tokens.
 
 `blink usage` shows today, this month, local against cloud, and each model's requests, tokens and cost source. The ledger (`~/.blink/usage.jsonl`) holds counts and costs only, never prompts or page text.
 

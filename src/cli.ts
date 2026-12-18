@@ -122,7 +122,7 @@ export async function pull(model: string, ask: (q: string) => Promise<string>): 
 export async function doctor() {
   console.log("Blink doctor\n");
   const [maj, min] = process.versions.node.split(".").map(Number);
-  const nodeOk = maj > 24 || (maj === 24 && min >= 2); // import.meta.main (the MCP server and the blink command) arrived in 24.2
+  const nodeOk = maj > 24 || (maj === 24 && min >= 2); // import.meta.main, which starts the MCP server, arrived in 24.2
   const mac = (() => { try { return execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim(); } catch { return "?"; } })();
   (Number(mac.split(".")[0]) >= 14 ? ok : bad)(`macOS ${mac}${Number(mac.split(".")[0]) >= 14 ? "" : ": Blink needs macOS 14 or newer"}`);
   (nodeOk ? ok : bad)(`Node ${process.versions.node}${nodeOk ? "" : ": Blink needs Node 24.2 or newer"}`);

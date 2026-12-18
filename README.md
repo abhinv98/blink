@@ -99,7 +99,7 @@ Why spoken commands to Blink itself don't use your ChatGPT or Claude subscriptio
 
 ## What leaves your Mac
 
-Your voice never does: speech is recognised on the Mac. Instant commands send nothing anywhere, and in Local Only mode nothing goes to a cloud model at all. When a command needs a cloud model, Blink sends the words plus what the model needs to act: the front app, open tab titles, and the text of the current page or window when relevant. Window screenshots go to a cloud model only if you allowed it in setup. Keys stay in the Keychain. Details: [docs/privacy.md](docs/privacy.md).
+Your voice stays on the Mac when macOS has an on-device speech model for your language, or with whisper.cpp; in Local Only, Blink won't listen otherwise. Instant commands send nothing anywhere, and in Local Only mode nothing goes to a cloud model at all. When a command needs a cloud model, Blink sends the words plus what the model needs to act: the front app, open tab titles, and the text of the current page or window when relevant. Window screenshots go to a cloud model only if you allowed it in setup. Keys stay in the Keychain. Details: [docs/privacy.md](docs/privacy.md).
 
 ## How it works
 
@@ -110,14 +110,15 @@ mic -> blinkd (Swift): speech, overlay, Accessibility, mouse, the final safety c
       node orchestrator -> level 0: instant commands (no model)
            |
            +-> router (rules, no model): mode, kind of task, memory, privacy, budget, provider health
-           +-> Claude: session kept warm (Agent SDK) ──┐
+           +-> Claude: one session (Agent SDK) ────────┐
            +-> Ollama, LM Studio, OpenAI, Gemini,      ├─> the same tools and checks -> blinkd
                DeepSeek, OpenRouter, Groq, custom ─────┘
            +-> helpers, one per app, for jobs done at the same time
 ```
 
 - `native/blinkd.swift`: speech, the overlay window and every action, in one small process. `native/ActionPolicy.swift`: which actions need a yes and which stay manual. `native/StopKey.swift`: the emergency stop shortcut.
-- `src/fastpath.ts`, `src/fastrun.ts`: the instant commands. `src/main.ts`: routing, timings, the audit log.
+- `src/fastpath.ts`, `src/fastrun.ts`: the instant commands. `src/main.ts`: routing, timings, the audit log. `src/orchestrate.ts`: one request from the first model to at most one fallback.
+- `src/policy.ts`: the checks every route shares. `src/task.ts`: one record per request, so nothing runs twice. `src/verify.ts`: reading the Mac back after acting. `src/intent.ts`: small local models translating a command into known steps. `src/netguard.ts`: Local Only's network guard.
 - `src/providers/`: one adapter per kind of API, capabilities, the router, prices, limits and the usage ledger. `src/intelligence.ts`: settings to routes and engines.
 - `src/agent.ts`: Blink's tools and the Claude engine. `src/loop-agent.ts`: the engine for every other provider. `src/tools.ts`: tool definitions and validation shared by both.
 - `src/mcp.ts`: Blink's tools as an MCP server for ChatGPT, Codex and the Claude app. `src/cli.ts`: the `blink` command. `src/setup.ts`: setup.
@@ -140,13 +141,13 @@ Checks use macOS accessibility metadata and English labels. A custom control, an
 - macOS only for now. A Windows version is in the works.
 - Fine visual puzzles are hard for it (in our runs it got stuck on neal.fun's rotation and nested stop-sign levels), and so are drag-heavy apps.
 - It can mishear. Watch the island, say "stop", press Ctrl+Option+Escape, or press Ctrl+C in the terminal.
-- Small local models are much weaker than cloud models at multi-step commands. On the 8 GB test Mac, qwen3:0.6b handled most single-step commands and few multi-step ones ([results](docs/provider-benchmark.md)).
+- Small local models are much weaker than cloud models. On the 8 GB test Mac, qwen3:0.6b passed 31% of the simulated tasks that needed a model, and 1 of 15 multi-step workflows ([results](docs/provider-benchmark.md)). Larger local models and cloud models haven't been measured yet.
 - Shell commands stay off unless you turn them on in setup.
 - It's early. Please open an issue when something breaks.
 
 ## Development
 
-`npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:providers` compares providers on 90 tasks against a simulated desktop (no paid requests unless you add `--allow-paid`; see [docs/provider-benchmark.md](docs/provider-benchmark.md)). `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
+`npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:providers` compares providers on 123 tasks in three suites against a simulated desktop (no paid requests unless you add `--allow-paid`; see [docs/provider-benchmark.md](docs/provider-benchmark.md)). `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
 
 Use `npm run report` to see which route hit the first execution failure in each request, and each provider's requests, tokens and costs. The audit records the provider, model, kind of task and every attempt when a fallback runs. Safety stops are separate. The parity benchmark flags failed outcome checks even when every tool returned success. A wrong but successful click still needs an independent check or human review to identify the exact step.
 

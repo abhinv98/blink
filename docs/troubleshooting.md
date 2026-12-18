@@ -53,6 +53,27 @@ Ctrl+Option+Escape stops everything Blink is doing from any app: the current mod
 - "The Claude session failed … times in a minute": Blink stopped restarting the Claude process after three failures in a minute. Check the key and network, then restart Blink.
 - Existing v0.2 settings (`BLINK_MODEL`, `BLINK_SMART_MODEL`) still apply until you run setup again.
 
+## Blink says "Done, but Blink couldn't check the result"
+
+Blink reads the Mac back after acting (front app, window title, address, tab count, volume, window frames). Without
+Accessibility for the app Blink runs in, window titles and addresses can't be read, so tab and page actions are
+reported as unchecked rather than done. Allow Accessibility in System Settings → Privacy & Security → Accessibility.
+
+## "Already done earlier in this request: not repeated"
+
+A retry or a second provider tried to repeat typing, a key, a press, a script or a new page that already ran in the
+same request. Blink skips it so nothing happens twice. Ask again if you do want it done twice.
+
+## "Blink's helper stopped"
+
+The native helper (`bin/blinkd`) exited while an action was in progress. Blink can't tell whether that action
+happened, so it doesn't repeat it: check the screen, then restart Blink. `npm run build:native` rebuilds the helper.
+
+## Node version
+
+Blink needs Node 24.2 or newer (`blink doctor` checks). With an older Node the MCP server for ChatGPT and Claude
+exits without starting.
+
 ## Reports
 
 `npm run report` reads `logs/audit.jsonl`. Each request shows the provider, model, tokens and where the cost came from; "?" means the cost is unknown. `blink usage` totals spending across sessions.

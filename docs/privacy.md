@@ -2,16 +2,22 @@
 
 ## Never
 
-- Your voice. Speech is recognised on the Mac by Apple's recogniser or whisper.cpp.
 - API keys, except to the provider they belong to. They live in the macOS Keychain. Blink keeps them out of `~/.blink/config.json` (it refuses to save them there), logs, audit rows, benchmark files and the environment of helper processes that don't need them.
 - Anything, for native commands: switching tabs and apps, opening sites, searching, find on page, pressing links and buttons by name, scrolling, zooming, typing, shortcuts and window layout.
+
+## Your voice
+
+Speech is recognised on the Mac by whisper.cpp ("any language" in setup), or by Apple's recogniser using macOS's
+on-device model for your language. If macOS has no on-device model for your language, Apple's recogniser can send
+the audio to Apple, under Apple's privacy terms. In Local Only, Blink won't listen in that case: it says on-device
+recognition isn't available and asks you to use whisper.cpp or type.
 
 ## By mode
 
 | Mode | When a command needs a model |
 | --- | --- |
 | Native | Nothing is sent. Blink says the command needs a model. |
-| Local Only | Everything stays on the Mac. Blink makes no request to any cloud model, and doesn't fall back to one. Local means a loopback address (127.0.0.1, localhost); a server elsewhere on your network is treated as cloud. |
+| Local Only | Everything stays on the Mac. Blink makes no request to any cloud model and doesn't fall back to one: its network requests are refused unless they go to this Mac. Local means a loopback address (127.0.0.1, localhost); a server elsewhere on your network is treated as cloud, and so are Ollama cloud models (names ending in `:cloud` or `-cloud`, or any model Ollama reports as remote). A custom server on a loopback address counts as local only with `BLINK_CUSTOM_LOCAL=1`. |
 | Economy, Balanced, Performance, Custom | The cloud provider you chose receives what the model needs to act (below). After a local model, Blink asks before using a paid one unless you chose automatic fallback. |
 
 ## What a cloud model receives
@@ -50,5 +56,7 @@ The same checks apply whichever model, or app, asked for an action:
 - AppleScript can't press, type, send, quit, open locations, run scripts or control terminals. Shell commands stay off unless you turn them on.
 - Keys and clicks are refused while the screen is locked.
 - After a stop, a refusal, an approved action or an action that timed out, nothing is retried automatically.
+- A retry or a fallback to another provider never repeats typing, keys, presses, scripts or new pages that already ran in the same request.
+- Nothing a model streams runs until the whole call has arrived and every step in it passed these checks.
 
 These checks use macOS accessibility labels, mostly in English. A custom control, an unlabeled canvas or a non-English interface can hide what an action does. Keep watching Blink.
