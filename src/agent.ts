@@ -5,6 +5,9 @@ import { query, createSdkMcpServer, type SDKUserMessage, type Query } from "@ant
 import { defineTool, toSdkTool, type BlinkTool, type ToolGroup } from "./tools.ts";
 import { recordUsage, costOf, canSpend, limits, type CostSource } from "./providers/usage.ts";
 import { redact } from "./providers/types.ts";
+import { checkStep, fenced, type Origin } from "./policy.ts";
+import { Task } from "./task.ts";
+export { fenced, terminalFence, scriptFence, urlFence, PRIVATE_APPS } from "./policy.ts";
 import { envWithout } from "./providers/keys.ts";
 import { z } from "zod";
 import { modelRoute, type Step as AuditStep } from "./trace.ts";
@@ -80,6 +83,7 @@ export type TurnStats = {
   approvedActions?: number; // consequential actions the user approved: no automatic retry or escalation after these
   uncertain?: boolean; // an action timed out, so it may or may not have happened: no automatic retry either
   recoveredToolCalls?: number; // complete calls a local model wrote as text, recovered and then validated like any other
+  intent?: { used: boolean; reason?: string; steps?: { action: string; value: string }[]; outcome?: string }; // intent mode, for small local models
 };
 export const newStats = (): TurnStats => ({ modelCalls: 0, steps: 0, ok: true, waitedForUserMs: 0, trace: { calls: [], steps: [], looks: [] } });
 
@@ -207,44 +211,10 @@ export function partialString(buf: string, key: string): string | null {
   return out;
 }
 
-// halted: no more steps start from the stream; the ones already started are kept, so the do call never repeats them.
-type Speculation = { buf: string; steps: string[]; chain: Promise<Reply | null>; results: Promise<Reply | null>[]; halted?: boolean };
+// While Claude writes a do call, its finished steps are only shown on the island. Nothing runs until the whole call
+// has arrived and validated (see the do tool).
+type Preview = { buf: string; shown: number };
 
-// Apps Blink never opens, looks at or scripts unless your command names them (privacy, streaming, screen sharing).
-export const PRIVATE_APPS = (process.env.BLINK_PRIVATE_APPS ?? "Messages,Tailscale,1Password,Passwords,Keychain Access,Bitwarden,Dashlane")
-  .split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-export function fenced(target: string | undefined, command: string): string | null {
-  const t = (target ?? "").toLowerCase();
-  const hit = PRIVATE_APPS.find((p) => t === p || t.includes(`"${p}"`) || t.includes(`application "${p}`) || t.startsWith(p));
-  if (!hit) return null;
-  return command.toLowerCase().includes(hit) ? null : `${hit} is private: Blink only opens it when you name it`;
-}
-
-// Terminals run whatever they are given, so no model can type, click or script in one, whichever tool it picks.
-// Reading or opening one needs the user to name it, like a private app.
-const TERMINAL_NAMES = "terminal|iterm2?|warp|ghostty|alacritty|kitty|hyper|wezterm";
-const TERMINAL_APP = new RegExp(`^(${TERMINAL_NAMES})(\\.app)?$`, "i");
-export function terminalFence(kind: "input" | "read", app: string | undefined, command: string): string | null {
-  const a = (app ?? "").trim();
-  if (!TERMINAL_APP.test(a)) return null;
-  if (kind === "input") return `Blink never types or clicks in ${a}: a terminal runs whatever it is given. Stop.`;
-  return command.toLowerCase().includes(a.toLowerCase().replace(/\.app$/, "").replace(/2$/, "")) ? null : `${a} is a terminal: Blink only opens or reads it when you name it`;
-}
-const SCRIPT_TERMINAL = new RegExp(`\\bapplication\\s+(id\\s+)?"(${TERMINAL_NAMES}|com\\.apple\\.terminal|com\\.googlecode\\.iterm2)"`, "i");
-// Script commands that act on other apps without a control Blink can check first.
-export function scriptFence(source: string): string | null {
-  if (SCRIPT_TERMINAL.test(source)) return "Scripts can't control a terminal. Stop.";
-  if (/\b(do script|write text|run script|load script|open location|perform action|set value of|set the clipboard)\b/i.test(source)) return "Scripted actions need a verifiable control. Stop.";
-  return null;
-}
-// A plan opens web pages only. Other URL schemes launch apps or run actions (messages://, file://, shortcuts://).
-export function urlFence(url: string | undefined, command: string): string | null {
-  const m = (url ?? "").trim().match(/^([a-z][a-z0-9+.\-]*):\/\//i);
-  if (!m) return null;
-  const scheme = m[1].toLowerCase();
-  if (scheme === "http" || scheme === "https") return null;
-  return command.toLowerCase().includes(`${scheme}:`) ? null : `Blink opens only web links from a plan (${scheme}:// was blocked). Stop.`;
-}
 const stop = (error: string): Reply => ({ id: 0, ok: false, ms: 0, safety: "blocked", error });
 
 const text = (obj: unknown) => ({ content: [{ type: "text" as const, text: typeof obj === "string" ? obj : JSON.stringify(obj) }] });
@@ -272,6 +242,27 @@ const Step = z.object({
   ms: z.number().optional().describe("for wait"),
 });
 
+type StepArgs = z.infer<typeof Step>;
+// What each action needs. A batch with a step missing its argument is rejected before anything runs.
+export function stepProblem(s: StepArgs): string | null {
+  const need: Record<string, keyof StepArgs> = { press: "ref", set_value: "ref", type: "text", key: "combo", open_app: "name", open_url: "url", applescript: "source" };
+  const k = need[s.action];
+  return k && (s[k] === undefined || s[k] === "") ? `${s.action} needs ${k}` : null;
+}
+// The native command a step becomes, for the shared policy check.
+export function asNative(s: StepArgs): { cmd: string; args: Record<string, unknown> } {
+  switch (s.action) {
+    case "press": return { cmd: "press", args: { ref: s.ref } };
+    case "set_value": return { cmd: "set_value", args: { ref: s.ref, text: s.text } };
+    case "type": return { cmd: "type", args: { text: s.text, app: s.app } };
+    case "key": return { cmd: "key", args: { combo: s.combo, app: s.app } };
+    case "open_app": return { cmd: "open_app", args: { name: s.name, profile: s.profile } };
+    case "open_url": return { cmd: "open_url", args: { url: s.url, app: s.app } };
+    case "applescript": return { cmd: "applescript", args: { source: s.source } };
+    case "wait": return { cmd: "wait", args: { ms: s.ms } };
+  }
+}
+
 export class Agent {
   native: Native;
   q!: Query;
@@ -291,7 +282,7 @@ export class Agent {
   current: Promise<TurnStats> | null = null;
   command = "";
   debug = process.env.BLINK_DEBUG === "1";
-  spec: Speculation | null = null; // steps already running while Claude is still writing the rest
+  preview: Preview | null = null; // a do call still streaming in: its steps are shown, not run
   sketch: { buf: string; lines: number; at: number } | null = null;
   drawSpec: { buf: string; drawn: number } | null = null; // draw items put on screen as soon as each one is written // a canvas diagram drawn while Claude writes it
 
@@ -303,6 +294,9 @@ export class Agent {
   askedProfile = false; // this command already asked which Chrome profile
   currentApp?: string; // the app the user means when a step doesn't name one
   userCommand = ""; // the user's own words: only they can unlock a private app or a terminal, never a model's text
+  task?: Task; // the request this turn works on: shared with retries, other providers and helpers
+  inheritTask?: Task;
+  origin: Origin = "model"; // "mcp" when an MCP client drives the tools
   inheritCommand?: string; // a helper is handed its parent's userCommand before its task arrives
   cancelled = false; // set by stop: nothing more is dispatched for this turn
   provider = "anthropic";
@@ -413,27 +407,33 @@ export class Agent {
   // How many helpers may work at once. Each Claude helper is its own ~200 MB process; LoopAgent decides by memory.
   protected parallelLimit(): number { return lowOnRoom() ? 1 : 3; }
 
-  // Mouse and keyboard tools refuse private apps the user didn't name and every terminal.
-  private async refuse(action: string, app: string) {
-    const priv = fenced(app, this.userCommand);
-    if (priv) return text({ ok: false, error: priv });
-    const term = terminalFence("input", app, this.userCommand);
-    return term ? text(await this.traced(action, app, async () => stop(term))) : null;
+  // The shared policy, for tools that don't go through step(): refusals are reported, blocks end the turn.
+  private async refuse(cmd: string, app: string | undefined, args: Record<string, unknown> = {}) {
+    const v = checkStep({ cmd, args: { ...args, app } }, { userCommand: this.userCommand, origin: this.origin });
+    if (v.kind === "ok") return null;
+    return v.kind === "refuse" ? text({ ok: false, error: v.reason }) : text(await this.traced(cmd, app ?? "", async () => stop(v.reason)));
   }
 
   mark(what: string) { if (this.debug && !this.warming) console.log(`   +${Math.round(performance.now() - this.sentAt)}ms ${what}`); }
 
-  private async step(s: z.infer<typeof Step>, streamed = false): Promise<Reply> {
+  private async step(s: StepArgs): Promise<Reply> {
     const target = String(s.ref ?? s.combo ?? s.name ?? s.url ?? s.app ?? "");
-    return this.traced(s.action, target, () => this.runStep(s), streamed);
+    return this.traced(s.action, target, () => this.runStep(s), asNative(s).args);
   }
 
-  protected async traced(action: string, target: string, run: () => Promise<Reply>, streamed = false): Promise<Reply> {
+  get stopped() { return this.cancelled || !!this.task?.cancelled; }
+
+  // Every action of every tool passes here: refused once the task is stopped, after a block in this turn, after an
+  // action with an unknown outcome anywhere in the task, or when a later attempt repeats an approved action.
+  protected async traced(action: string, target: string, run: () => Promise<Reply>, args: Record<string, unknown> = {}): Promise<Reply> {
     const stats = this.stats;
-    if (this.cancelled) return { id: 0, ok: false, ms: 0, safety: "blocked", error: "Stopped by the user" };
+    if (this.stopped) return { id: 0, ok: false, ms: 0, safety: "blocked", error: this.task?.cancelReason ?? "Stopped by the user" };
     if (stats.blocked && this.busy) return { id: 0, ok: false, ms: 0, safety: "blocked", error: stats.blocked };
+    const rec = this.task?.begin(action, target, { target, ...args });
+    if (rec && "refused" in rec) { stats.blocked ??= rec.refused; return { id: 0, ok: false, ms: 0, safety: "blocked", error: rec.refused }; }
     const at = performance.now(), start = this.sentAt, route = modelRoute(this.model);
     const r = await run();
+    if (rec) this.task!.finish(rec, r);
     const waitMs = r.waitMs ?? 0;
     stats.waitedForUserMs += waitMs;
     if (r.safety === "blocked") stats.blocked = r.error ?? "Action blocked";
@@ -441,20 +441,17 @@ export class Agent {
     // It may have happened. Nothing else runs in this task, so neither Blink nor the model can repeat it.
     if (r.uncertain) { stats.uncertain = true; stats.blocked ??= `${action} timed out and may have happened. Blink stopped so it isn't repeated: check the screen.`; }
     stats.trace.steps.push({ action, target, route, safety: r.safety, waitMs: r.waitMs,
-      at: Math.round(at - start), ms: Math.max(0, Math.round(performance.now() - at) - waitMs), ok: r.ok, error: r.error, streamed });
+      at: Math.round(at - start), ms: Math.max(0, Math.round(performance.now() - at) - waitMs), ok: r.ok, error: r.error });
     return r;
   }
 
-  private async runStep(s: z.infer<typeof Step>): Promise<Reply> {
-    // The gates run first, in dry runs too, so a dry run shows what would be refused.
-    const said = this.userCommand;
-    const fence = fenced(s.action === "applescript" ? s.source : s.action === "open_app" ? s.name : s.app, said);
-    if (fence) return { id: 0, ok: false, ms: 0, error: fence };
-    const gate = s.action === "key" || s.action === "type" ? terminalFence("input", s.app, said)
-      : s.action === "open_app" ? terminalFence("read", s.name, said)
-      : s.action === "open_url" ? urlFence(s.url, said)
-      : s.action === "applescript" ? scriptFence(s.source ?? "") : null;
-    if (gate) return stop(gate);
+  private async runStep(s: StepArgs): Promise<Reply> {
+    // The policy runs first, in dry runs too, so a dry run shows what would be refused.
+    const problem = stepProblem(s);
+    if (problem) return { id: 0, ok: false, ms: 0, error: problem };
+    const v = checkStep(asNative(s), { userCommand: this.userCommand, origin: this.origin });
+    if (v.kind === "refuse") return { id: 0, ok: false, ms: 0, error: v.reason };
+    if (v.kind === "block") return stop(v.reason);
     if (DRY) { // BLINK_DRY=1: plan and log everything, touch nothing
       if (!this.stats.firstActionAt) this.stats.firstActionAt = performance.now();
       this.stats.steps++;
@@ -478,38 +475,25 @@ export class Agent {
       case "key": this.native.hud(this.label(`Press ${s.combo}`), "agent"); return this.native.call("key", { combo: s.combo, app: s.app, ...tag });
       case "open_app": this.native.hud(this.label(`Open ${s.name}${s.profile ? ` (${s.profile})` : ""}`), "agent"); return this.native.call("open_app", { name: s.name, profile: s.profile, profileName: s.profile ? chromeProfiles().find((p) => p.dir === s.profile)?.name : undefined, ...tag });
       case "open_url": this.native.hud(this.label(`Open ${s.url}`), "agent"); return this.native.call("open_url", { url: s.url, app: s.app, ...tag });
-      case "applescript":
-        // Raw UI scripts cannot be bound to the verified accessibility target.
-        if (/\b(keystroke|key code|click|send|delete|submit|purchase|pay|quit)\b|AX(Press|Confirm)/i.test(s.source ?? "")) {
-          return { id: 0, ok: false, ms: 0, safety: "blocked", error: "Scripted actions need a verifiable control. Stop." };
-        }
-        if (/do shell script/i.test(s.source ?? "") && process.env.BLINK_ALLOW_SHELL !== "1") return { id: 0, ok: false, ms: 0, error: "shell commands are disabled" };
+      case "applescript": // scriptFence (policy.ts) already refused UI scripting, terminals, the clipboard and shell
         this.native.hud(this.label("Running script"), "agent");
         return this.native.call("applescript", { source: s.source ?? "", ...tag });
       case "wait": await new Promise((r) => setTimeout(r, Math.min(s.ms ?? 300, 3000))); return { id: 0, ok: true, ms: s.ms ?? 300 };
     }
   }
 
-  // Runs each step as soon as its JSON is complete. Steps only ever append, so a finished step is final.
-  // Only complete, schema-valid step objects run early. A script step, or anything that doesn't validate, waits for
-  // the finished tool call, and so does everything after it.
-  private speculate(delta: string) {
-    const sp = this.spec!;
-    if (sp.halted) return;
-    sp.buf += delta;
-    const done = completedSteps(sp.buf);
-    for (let i = sp.steps.length; i < done.length; i++) {
-      const parsed = Step.safeParse(done[i]);
-      if (!parsed.success || parsed.data.action === "applescript" || process.env.BLINK_SPECULATE === "0" || this.cancelled) { sp.halted = true; return; }
-      sp.steps.push(JSON.stringify(parsed.data));
-      const prev = sp.chain;
-      sp.chain = prev.then(async (r) => {
-        if (r && !r.ok) return r; // stop after a failure, like the tool does
-        if (i > 0 && r) await new Promise((res) => setTimeout(res, 25));
-        return this.step(parsed.data, true);
-      });
-      sp.results.push(sp.chain);
-      if (i === 0) this.mark("speculative start");
+  // Shows each step on the island as soon as its JSON is complete. Showing is all it does: the do tool runs the
+  // steps only after the complete call has arrived and every step has validated.
+  private previewSteps(delta: string) {
+    const pv = this.preview;
+    if (!pv) return;
+    pv.buf += delta;
+    const done = completedSteps(pv.buf);
+    for (; pv.shown < done.length; pv.shown++) {
+      const parsed = Step.safeParse(done[pv.shown]);
+      if (!parsed.success || this.stopped) return;
+      const st = parsed.data;
+      this.native.hud(this.label(`${st.action.replace("_", " ")} ${String(st.name ?? st.url ?? st.combo ?? "").slice(0, 30)}…`.trim()), "agent");
     }
   }
 
@@ -561,25 +545,33 @@ export class Agent {
       defineTool("click_named", "Press a link or button on screen by the words on it.", { query: z.string().describe("the words on the link or button"), app },
         async ({ query, app: a }) => {
           const target = a ?? this.currentApp;
-          const no = fenced(target, this.userCommand) ?? terminalFence("input", target, this.userCommand);
-          if (no) return text(await this.traced("press_text", query, async () => stop(no)));
+          const no = await this.refuse("press_text", target, { query });
+          if (no) return no;
+          if (DRY) return text({ ok: true, dry: true });
           this.stats.steps++;
           if (!this.stats.firstActionAt) this.stats.firstActionAt = performance.now();
-          return text(await this.traced("press_text", query, () => this.native.call("press_text", { query, app: target, agent: this.name })));
+          return text(await this.traced("press_text", query, () => this.native.call("press_text", { query, app: target, agent: this.name }), { query, app: target }));
         }),
       defineTool("do", "Run a sequence of actions in order, in one call. Stops at the first failure and reports every result.",
         { steps: z.array(Step).min(1), done: z.boolean().describe("true if these steps complete the user's command") },
         async ({ steps, done }) => {
+          this.preview = null;
+          // The whole batch is checked before its first step runs: a missing argument or a refused step anywhere means
+          // nothing in the batch runs, so a bad later step can't leave the first ones half done.
+          for (const [i, s] of steps.entries()) {
+            const problem = stepProblem(s);
+            if (problem) return text({ ok: false, error: `Step ${i + 1}: ${problem}. Nothing was run; send the whole batch again.` });
+            const v = checkStep(asNative(s), { userCommand: this.userCommand, origin: this.origin });
+            if (v.kind === "refuse") return text({ ok: false, error: `Step ${i + 1}: ${v.reason}. Nothing was run.` });
+            if (v.kind === "block") return text(await this.traced(s.action, String(s.name ?? s.url ?? s.app ?? ""), async () => stop(`Step ${i + 1}: ${v.reason}`)));
+          }
           const results: unknown[] = [];
-          const sp = this.spec;
-          this.spec = null;
-          const reuse = sp && sp.steps.length > 0 && sp.steps.every((j, i) => steps[i] && j === JSON.stringify(steps[i])) ? sp.results.length : 0;
           for (let i = 0; i < steps.length; i++) {
             const s = steps[i];
-            const r = i < reuse ? ((await sp!.results[i]) ?? { id: 0, ok: false, ms: 0, error: "skipped" }) : await this.step(s);
+            const r = await this.step(s);
             results.push(r.ok ? { action: s.action, ok: true, ...(r.result ? { result: r.result } : {}) } : { action: s.action, ok: false, error: r.error });
             if (!r.ok) break;
-            if (i + 1 < steps.length && i >= reuse) await new Promise((r) => setTimeout(r, 25)); // let the app catch up between clicks
+            if (i + 1 < steps.length) await new Promise((r) => setTimeout(r, 25)); // let the app catch up between clicks
           }
           const allOk = results.every((r) => (r as { ok: boolean }).ok);
           if (done && allOk && !this.stats.actionsDoneAt) { this.stats.actionsDoneAt = performance.now(); this.onActionsDone(this.stats); }
@@ -587,8 +579,7 @@ export class Agent {
         }),
       defineTool("snapshot", "List the buttons, fields and text of an app's front window as [ref] lines, plus its menus.", { app },
         async (a) => {
-          const fence = fenced(a.app, this.userCommand) ?? terminalFence("read", a.app, this.userCommand);
-          if (fence) return text({ ok: false, error: fence });
+          const no = await this.refuse("snapshot", a.app); if (no) return no;
           this.mark(`snapshot ${a.app ?? ""}`);
           this.native.hud(`Looking at ${a.app ?? "the screen"}`, "agent");
           const at = performance.now();
@@ -598,8 +589,7 @@ export class Agent {
         }, { annotations: { readOnlyHint: true } }),
       defineTool("read_page", "Read the visible text of an app's front window: in a browser, the page's text, headings and links, plus its URL. Use it to find or answer things on screen.", { app },
         async (a) => {
-          const fence = fenced(a.app, this.userCommand) ?? terminalFence("read", a.app, this.userCommand);
-          if (fence) return text({ ok: false, error: fence });
+          const no = await this.refuse("text", a.app); if (no) return no;
           this.mark(`read_page ${a.app ?? ""}`);
           this.native.hud(`Reading ${a.app ?? "the screen"}`, "agent");
           const at = performance.now();
@@ -615,8 +605,7 @@ export class Agent {
       defineTool("find_text", "Find text anywhere in an app's front window (e.g. a sender, a button label, a word in a chat or page), scroll the first match into view if needed, and draw a box around every match on screen. Returns the matches.",
         { query: z.string(), app, label: z.string().optional().describe("short label shown on the boxes") },
         async (a) => {
-          const fence = fenced(a.app, this.userCommand) ?? terminalFence("read", a.app, this.userCommand);
-          if (fence) return text({ ok: false, error: fence });
+          const no = await this.refuse("find_text", a.app); if (no) return no;
           this.mark(`find_text ${a.query}`);
           const at = performance.now();
           const r = await this.traced("find_text", a.app ?? "", () => this.native.call("find_text", { app: a.app, query: a.query, label: a.label ?? a.query, highlight: true, max: 25 }));
@@ -658,21 +647,18 @@ export class Agent {
       defineTool("apps", "List running apps.", {}, async () => text(await this.native.call("apps")), { annotations: { readOnlyHint: true } }),
       defineTool("look", "See an app's front window as an image. Coordinates you then give click, drag, handwrite and draw (with app) are pixels in the latest image. region [x,y,w,h] (pixels of the last look) shows that part enlarged, for small or distorted text.",
         { app: z.string(), region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional() },
-        async ({ app, region }) => {
-          const fence = fenced(app, this.userCommand) ?? terminalFence("read", app, this.userCommand);
-          return fence ? text({ ok: false, error: fence }) : this.look(app, region);
-        }, { annotations: { readOnlyHint: true } }),
+        async ({ app, region }) => (await this.refuse("window_shot", app)) ?? this.look(app, region), { annotations: { readOnlyHint: true } }),
       defineTool("click", "Click at a point in the last look at this app (image pixels), or at several points in order (points). Optionally type text right after (into the field clicked) and press Enter. Returns a fresh look.",
         { app: z.string(), x: z.number().optional(), y: z.number().optional(), points: z.array(z.tuple([z.number(), z.number()])).optional(), double: z.boolean().optional(), type: z.string().optional(), enter: z.boolean().optional(), what: z.string().optional().describe("a few words on what you're clicking") },
         async ({ app, x, y, points, double, type, enter, what }) => {
-          const no = await this.refuse("click", app); if (no) return no;
+          const no = await this.refuse("mouse", app, { type }); if (no) return no;
           const pts = (points ?? (x !== undefined && y !== undefined ? [[x, y] as [number, number]] : [])).map((p) => this.toScreen(app, p[0], p[1]));
           if (!pts.length || pts.some((p) => !p)) return text("look at the app first");
           if (DRY) return text({ ok: true, dry: true, at: pts });
           if (!this.stats.firstActionAt) this.stats.firstActionAt = performance.now();
           this.stats.steps++;
           this.native.hud(this.label(what ? `Click ${what}` : "Click"), "agent");
-          const r = await this.traced("click", app, () => this.native.call("mouse", { action: double ? "double" : "click", points: pts.map((p) => [p![0], p![1], 0]), x: pts[0]![0], y: pts[0]![1], type, app, agent: this.name, label: what ?? "" }));
+          const r = await this.traced("click", app, () => this.native.call("mouse", { action: double ? "double" : "click", points: pts.map((p) => [p![0], p![1], 0]), x: pts[0]![0], y: pts[0]![1], type, app, agent: this.name, label: what ?? "" }), { points: pts, type, double });
           if (r.ok && enter) {
             // Let focus settle. Only the key may be retried after confirmation.
             await new Promise(resolve => setTimeout(resolve, 60));
@@ -684,7 +670,7 @@ export class Agent {
       defineTool("drag", "Drag from one point to another in the last look at this app (image pixels): sliders, moving tiles, drag-and-drop.",
         { app: z.string(), from: z.tuple([z.number(), z.number()]), to: z.tuple([z.number(), z.number()]) },
         async ({ app, from, to }) => {
-          const no = await this.refuse("drag", app); if (no) return no;
+          const no = await this.refuse("mouse", app); if (no) return no;
           const a = this.toScreen(app, from[0], from[1]), b = this.toScreen(app, to[0], to[1]);
           if (!a || !b) return text("look at the app first");
           if (DRY) return text({ ok: true, dry: true });
@@ -696,7 +682,7 @@ export class Agent {
       defineTool("handwrite", "Write text by hand with the mouse, like a person with a pen, inside a box in the last look at this app (image pixels): handwriting and drawing captchas, signature pads.",
         { app: z.string(), text: z.string(), x: z.number(), y: z.number(), w: z.number(), h: z.number() },
         async ({ app, text: words, x, y, w, h }) => {
-          const no = await this.refuse("handwrite", app); if (no) return no;
+          const no = await this.refuse("mouse", app); if (no) return no;
           // only write where the user can see: a box running past the window edge would put strokes off the page
           const shot = this.shots.get(app.toLowerCase());
           if (shot) { const x2 = Math.min(x + w, shot.w - 12), y2 = Math.min(y + h, shot.h - 12); x = Math.max(12, x); y = Math.max(12, y); w = x2 - x; h = y2 - y; }
@@ -709,7 +695,7 @@ export class Agent {
           this.native.hud(this.label(`Writing “${words}”`), "agent");
           const result = await this.traced("handwrite", app, async () => {
             for (const st of strokes) {
-              if (this.cancelled) return stop("Stopped by the user");
+              if (this.stopped) return stop("Stopped by the user");
               const r = await this.native.call("mouse", { action: "stroke", points: st, app, agent: this.name, label: "writing" }, 20000);
               if (!r.ok) return r;
             }
@@ -748,10 +734,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
       defineTool("tile", "Put apps' front windows side by side, left to right in the order given (opens them first if needed).",
         { apps: z.array(z.string()).min(2).max(3) },
         async ({ apps }) => {
-          for (const a of apps) { const no = fenced(a, this.userCommand) ?? terminalFence("read", a, this.userCommand); if (no) return text({ ok: false, error: no }); }
+          for (const a of apps) { const no = await this.refuse("open_app", undefined, { name: a }); if (no) return no; }
           for (const a of apps) { const ask = this.profileQuestion(a); if (ask) return text({ ok: false, error: ask }); }
           if (DRY) return text({ ok: true, dry: true });
-          for (const a of apps) await this.traced("open_app", a, () => this.native.call("open_app", { name: a }));
+          for (const a of apps) await this.traced("open_app", a, () => this.native.call("open_app", { name: a }), { name: a });
           await new Promise((r) => setTimeout(r, 500));
           return text(await this.traced("tile", apps.join(" | "), () => this.native.call("tile", { apps })));
         }),
@@ -766,17 +752,21 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         { tasks: z.array(z.object({ app: z.string(), url: z.string().optional(), task: z.string() })).min(2).max(3) },
         async ({ tasks }) => {
           if (this.stats.blocked) return text({ ok: false, error: this.stats.blocked });
-          if (this.cancelled) return text({ ok: false, error: "Stopped by the user" });
+          if (this.stopped) return text({ ok: false, error: "Stopped by the user" });
           for (const t of tasks) {
-            const no = fenced(t.app, this.userCommand) ?? terminalFence("read", t.app, this.userCommand) ?? urlFence(t.url, this.userCommand);
-            if (no) return text({ ok: false, error: no });
+            const no = (await this.refuse("open_app", undefined, { name: t.app })) ?? (t.url ? await this.refuse("open_url", t.app, { url: t.url }) : null);
+            if (no) return no;
           }
           const room = resources();
           if (lowOnRoom(room)) return text({ ok: false, error: `The Mac is short on room (${room.memFreePct}% memory available, ${room.diskFreeGB} GB disk free). Don't start helpers or open windows: tell the user, and suggest closing tabs or apps first.` });
           this.native.hud(`Splitting into ${tasks.length} helpers`, "agent");
           const helpers = tasks.map((t) => this.helper(t.app)); // start their sessions while the windows open
           if (!DRY) {
-            for (const t of tasks) await this.native.call(t.url ? "open_url" : "open_app", t.url ? { url: t.url, app: t.app } : { name: t.app });
+            for (const t of tasks) {
+              const args = t.url ? { url: t.url, app: t.app } : { name: t.app };
+              const r = await this.traced(t.url ? "open_url" : "open_app", t.url ?? t.app, () => this.native.call(t.url ? "open_url" : "open_app", args), args);
+              if (!r.ok && r.safety === "blocked") return text({ ok: false, error: r.error });
+            }
             await new Promise((r) => setTimeout(r, 900));
             await this.native.call("tile", { apps: tasks.map((t) => t.app) });
           }
@@ -789,8 +779,9 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
             await slot();
             try {
             await helpers[i].ready;
-            if (this.cancelled) return `${t.app}: stopped`;
+            if (this.stopped) return `${t.app}: stopped`;
             helpers[i].agent.inheritCommand = this.userCommand; // the user's words, not the task text a model wrote
+            helpers[i].agent.inheritTask = this.task; // same stop, same action record, same spending
             const hard = /\b(game|games|puzzle|play|level|levels|chess|sudoku|tic.?tac|crossword)\b/i.test(t.task); // reasoning about pictures: the stronger model
             const began = performance.now();
             const st = await helpers[i].agent.send(`${t.task}\n\n(You are the ${helpers[i].agent.name} helper. ${t.url ? `${t.url} is already open in ${t.app}'s front window, side by side with the other helper's window: don't open it again. ` : ""}Work only in ${t.app}; pass app: "${t.app}" to every tool. Start with look. Be quick: act on what you see, batch clicks, and stop after about 3 minutes if it's a game. Another helper works in the other window at the same time: never touch it.)`, { currentApp: t.app }, hard);
@@ -897,7 +888,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           } else if (ev.type === "content_block_start" && ev.content_block.type !== "text") {
             this.mark(`block ${ev.content_block.type}${ev.content_block.type === "tool_use" ? " " + ev.content_block.name : ""}`);
             if (ev.content_block.type === "tool_use" && ev.content_block.name.endsWith("__do") && !this.warming) {
-              this.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
+              this.preview = { buf: "", shown: 0 };
             }
             if (ev.content_block.type === "tool_use" && ev.content_block.name.endsWith("__draw") && !this.warming && !DRY) {
               this.drawSpec = { buf: "", drawn: 0 };
@@ -911,14 +902,15 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
           } else if (ev.type === "message_stop") {
             const c = this.stats.trace.calls.at(-1);
             if (c && c.end === undefined) c.end = Math.round(performance.now() - this.sentAt);
-          } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.spec) {
-            this.speculate(ev.delta.partial_json);
+          } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.preview) {
+            this.previewSteps(ev.delta.partial_json);
           } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.drawSpec) {
             this.drawAsItArrives(ev.delta.partial_json);
           } else if (ev.type === "content_block_delta" && ev.delta.type === "input_json_delta" && this.sketch) {
             this.drawAsWritten(ev.delta.partial_json);
           } else if (ev.type === "content_block_stop") {
             this.sketch = null;
+            this.preview = null;
           }
         } else if (m.type === "assistant") {
           if (!this.warming) for (const b of m.message.content) if (b.type === "text" && b.text.trim()) this.onText(b.text.trim());
@@ -979,7 +971,9 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   }
 
   // Fresh per-turn state, shared by both engines.
-  protected begin(command: string) {
+  protected begin(command: string, task?: Task) {
+    this.task = task ?? this.inheritTask ?? new Task(command);
+    this.inheritTask = undefined;
     this.cancelled = false;
     this.busy = true;
     this.sentAt = performance.now();
@@ -993,23 +987,27 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   turnTokens = { input: 0, output: 0, cached: 0 };
   private costSoFarBefore = 0;
 
-  // Model-call, time and cost limits for a Claude turn: crossing one interrupts it.
+  // Model-call, time and cost limits, counted for the whole task (earlier attempts, other providers, helpers):
+  // crossing one interrupts the turn. The SDK runs its own loop, so this is checked as each call streams in; one
+  // call can overshoot by its own cost (documented in docs/providers.md).
   private checkLimits() {
     const lim = limits(), st = this.stats;
     if (st.limit || !this.busy) return;
-    if (st.modelCalls > lim.maxCalls) st.limit = `more than ${lim.maxCalls} model calls`;
+    const before = this.task?.spend ?? { usd: 0, calls: 0, unknownCalls: 0 };
+    if (before.calls + st.modelCalls > lim.maxCalls) st.limit = `more than ${lim.maxCalls} model calls`;
+    else if (this.task && performance.now() - this.task.startedAt > lim.maxSeconds * 1000) st.limit = `took longer than ${lim.maxSeconds} s`;
     else {
       const est = costOf("anthropic", this.model, { inputTokens: this.turnTokens.input, outputTokens: this.turnTokens.output, cachedInputTokens: this.turnTokens.cached }, false).usd;
-      const ok = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: est ?? 0, estimate: est === null ? null : 0, lim });
+      const ok = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: before.usd + (est ?? 0), estimate: est === null ? null : 0, lim });
       if (!ok.ok) st.limit = ok.reason;
     }
-    if (st.limit) { this.spec && (this.spec.halted = true); void this.q.interrupt().catch(() => {}); }
+    if (st.limit) { this.preview = null; void this.q.interrupt().catch(() => {}); }
   }
 
-  // Stop: nothing more is dispatched for this turn, no more streamed steps start, and helpers stop too.
+  // Stop: nothing more is dispatched for this turn, nothing more is previewed, and helpers stop too.
   async interrupt() {
     this.cancelled = true;
-    if (this.spec) this.spec.halted = true;
+    this.preview = null;
     if (this.busy) this.stats.cancelled = true;
     const helpers = [...this.helpers.values()].map((h) => h.agent.interrupt());
     if (this.busy && this.q) await this.q.interrupt().catch(() => {});
@@ -1017,8 +1015,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
   }
 
   // Sends one command. A command still running is interrupted first (barge-in).
-  async send(command: string, ctx: Context = {}, smart = false, warmUp = false, model?: string): Promise<TurnStats> {
+  async send(command: string, ctx: Context = {}, smart = false, warmUp = false, model?: string, task?: Task): Promise<TurnStats> {
     if (this.failed) return { ...newStats(), ok: false, result: this.failed, providerError: { kind: "session", message: this.failed } };
+    const t = task ?? this.inheritTask;
+    if (t?.cancelled) return { ...newStats(), ok: false, cancelled: true, result: "Stopped" };
     if (!warmUp) await this.ready; // a fresh conversation still warming up: commands wait for it
     if (this.busy) {
       // Barge-in: stop the running turn and let its result arrive before starting the next,
@@ -1032,10 +1032,10 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
       catch { this.mark("model change failed; keeping current route"); }
     }
     if (!warmUp) {
-      const budget = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: 0, estimate: null });
+      const budget = canSpend({ provider: "anthropic", model: this.model, local: false, taskSoFar: t?.spend.usd ?? 0, estimate: null });
       if (!budget.ok) return { ...newStats(), ok: false, result: `Spending limit: ${budget.reason}`, limit: budget.reason };
     }
-    this.begin(command);
+    this.begin(command, t);
     Object.assign(this.stats, { provider: "anthropic", model: this.model, local: false });
     if (!warmUp) {
       const lim = limits();

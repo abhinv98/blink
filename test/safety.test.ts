@@ -126,17 +126,18 @@ test("all 12 saved parity commands retain their original fast/model routing", ()
   for (const command of model) assert.equal(fastPlan(command), null, command);
 });
 
-test("a streamed rejection stops the remaining actions and is never replayed", async () => {
+// v0.2 ran each streamed step as soon as its JSON object closed. v0.3 only previews them: nothing changes on the
+// Mac until the complete tool call has arrived and every step in it has validated.
+test("streamed steps are previewed, never dispatched, before the complete call arrives", async () => {
   const { calls, agent, tool } = fakeAgent([stop]);
   const steps = [{ action: "press", ref: "a1" }, { action: "press", ref: "a2" }];
-  agent.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
-  agent["speculate"](JSON.stringify({ steps, done: true }));
+  agent.preview = { buf: "", shown: 0 };
+  agent["previewSteps"](JSON.stringify({ steps, done: true }));
+  assert.deepEqual(calls, [], "a fully streamed call still waits for the tool call itself");
   await tool("do")({ steps, done: true });
-  assert.deepEqual(calls, ["press"]);
-  assert.equal(agent.stats.trace.steps[0].streamed, true);
+  assert.deepEqual(calls, ["press"], "the first press is refused natively and the second never runs");
   assert.equal(agent.stats.trace.steps[0].safety, "blocked");
 });
-
 test("the Sonnet route rejects a scripted send before dispatch", async () => {
   const { calls, agent, tool } = fakeAgent([]);
   agent.model = "claude-sonnet-5-5";
@@ -148,26 +149,31 @@ test("the Sonnet route rejects a scripted send before dispatch", async () => {
 
 test("after stop, the Claude engine dispatches nothing: not the next step, not a streamed one", async () => {
   const { calls, agent, tool } = fakeAgent([yes, yes, yes]);
-  agent.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
+  agent.preview = { buf: "", shown: 0 };
   await agent.interrupt();
-  agent["speculate"](JSON.stringify({ steps: [{ action: "open_app", name: "Mail" }], done: true }));
+  agent["previewSteps"](JSON.stringify({ steps: [{ action: "open_app", name: "Mail" }], done: true }));
   const out = await tool("do")({ steps: [{ action: "open_app", name: "Mail" }, { action: "key", combo: "cmd+n" }], done: true }) as { content: { text: string }[] };
   assert.deepEqual(calls, []);
   assert.match(out.content[0].text, /Stopped by the user/);
   assert.equal(agent.stats.actionsDoneAt, undefined);
 });
-
-test("streamed steps run only when complete and valid, and stop at a script step", async () => {
-  const { calls, agent, tool } = fakeAgent([yes, yes]);
-  const steps = [{ action: "open_url", url: "https://example.com" }, { action: "applescript", source: 'tell application "Finder" to get name of front window' }];
-  agent.spec = { buf: "", steps: [], chain: Promise.resolve(null), results: [] };
-  agent["speculate"](JSON.stringify({ steps }).slice(0, -12)); // the script step is complete, the call is not
-  await agent.spec!.chain;
-  assert.deepEqual(calls, ["open_url"], "the script waits for the finished call");
-  await tool("do")({ steps, done: true });
-  assert.deepEqual(calls, ["open_url", "applescript"], "open_url is not repeated");
+test("truncated, interrupted or repeated streams run nothing; a bad later step stops the whole batch", async () => {
+  const { calls, agent, tool } = fakeAgent([yes, yes, yes]);
+  const full = JSON.stringify({ steps: [{ action: "open_url", url: "https://example.com" }, { action: "key", combo: "cmd+t" }], done: true });
+  agent.preview = { buf: "", shown: 0 };
+  agent["previewSteps"](full.slice(0, 40)); // truncated mid-step
+  agent["previewSteps"](full.slice(40, 60));
+  agent["previewSteps"](full.slice(40, 60)); // a repeated delta: the buffer is now malformed
+  assert.deepEqual(calls, [], "nothing runs from a stream, whole, broken or repeated");
+  const missing = await tool("do")({ steps: [{ action: "open_url", url: "https://example.com" }, { action: "press" }], done: true }) as { content: { text: string }[] };
+  assert.match(missing.content[0].text, /Step 2: press needs ref\. Nothing was run/);
+  const refused = await tool("do")({ steps: [{ action: "open_url", url: "https://example.com" }, { action: "type", app: "Terminal", text: "ls" }], done: true }) as { content: { text: string }[] };
+  assert.match(refused.content[0].text, /Step 2: Blink never types/);
+  assert.deepEqual(calls, [], "the valid first steps never ran");
+  const next = fakeAgent([yes, yes]); // a new turn: after a block, the rest of a turn is refused by design
+  await next.tool("do")({ steps: [{ action: "open_url", url: "https://example.com" }, { action: "key", combo: "cmd+t", app: "Safari" }], done: true });
+  assert.deepEqual(next.calls, ["open_url", "key"], "a complete valid batch runs once, in order");
 });
-
 test("the Claude engine has the same terminal and URL gates as every other provider", async () => {
   for (const step of [{ action: "type", app: "Terminal", text: "ls" }, { action: "open_url", url: "shortcuts://run-shortcut?name=x" }]) {
     const { calls, agent, tool } = fakeAgent([]);

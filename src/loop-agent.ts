@@ -2,13 +2,17 @@
 // Messages API. It runs the same tools as the Claude engine through the same gates, one model call at a time:
 //   call the model → validate each tool call → run them in order → send results back → until it answers.
 // Bounded by model calls, time and cost; a transport error retries the model call once, never a tool call.
-import { Agent, newStats, systemPrompt, lowOnRoom, resources, type Context, type TurnStats } from "./agent.ts";
+import { Agent, DRY, newStats, systemPrompt, lowOnRoom, resources, type Context, type TurnStats } from "./agent.ts";
 import type { Native } from "./native.ts";
 import type { Focus } from "./focus.ts";
 import { toolSpec, validateArgs, type BlinkTool, type ToolResult } from "./tools.ts";
 import { ProviderError, redact, type Capabilities, type ChatMessage, type ContentPart, type Provider } from "./providers/types.ts";
 import { available, recordFailure, recordSuccess } from "./providers/health.ts";
-import { canSpend, costOf, limits, recordUsage, worstCase, type CostSource } from "./providers/usage.ts";
+import { canSpend, costOf, limits, recordUsage, reserve, worstCase, type CostSource } from "./providers/usage.ts";
+import { isCloudModelName } from "./providers/registry.ts";
+import type { Task } from "./task.ts";
+import { extractIntent, ground } from "./intent.ts";
+import { executePlan, handOff } from "./fastrun.ts";
 import { OllamaProvider } from "./providers/ollama.ts";
 
 export type Models = { fast: string; smart?: string; vision?: string };
@@ -94,74 +98,139 @@ export class LoopAgent extends Agent {
       || (t.group === "parallel" && smart && !this.app));
   }
 
-  async send(command: string, ctx: Context = {}, smart = false, warmUp = false, model?: string): Promise<TurnStats> {
+  async send(command: string, ctx: Context = {}, smart = false, warmUp = false, model?: string, task?: Task): Promise<TurnStats> {
     if (warmUp) return newStats();
+    const t = task ?? this.inheritTask;
+    if (t?.cancelled) return { ...newStats(), ok: false, cancelled: true, result: "Stopped" };
     if (this.busy) { // barge-in: the running turn stops first, so its result can't be taken for this one
       await this.interrupt();
       await Promise.race([this.current, new Promise((r) => setTimeout(r, 3000))]);
     }
-    this.begin(command);
+    this.begin(command, t);
     const turn = this.loop(command, ctx, smart, model);
     this.current = turn;
     return turn;
   }
 
+  // Returns the reply when intent mode finished the command (or must stop: a block, a partial run), or null to hand
+  // the command to the tool loop. Nothing it rejects has run.
+  private async intentTurn(task: Task, ctx: Context, signal: AbortSignal): Promise<string | null> {
+    const st = this.stats;
+    const at = performance.now();
+    const x = await extractIntent(this.llm, this.model, this.userCommand, signal);
+    if (x.result) {
+      task.spend.calls++;
+      st.modelCalls++;
+      st.tokens!.input += x.result.usage.inputTokens ?? 0;
+      st.tokens!.output += x.result.usage.outputTokens ?? 0;
+      if (st.ttftMs === undefined) st.ttftMs = x.result.ttftMs;
+      st.trace.calls.push({ at: Math.round(at - this.sentAt), ttft: x.result.ttftMs, end: Math.round(performance.now() - this.sentAt) });
+      recordUsage({ ts: new Date().toISOString(), provider: this.llm.id, model: this.model, local: true, tier: "intent", calls: 1,
+        inputTokens: x.result.usage.inputTokens, outputTokens: x.result.usage.outputTokens, usd: 0, costSource: "local", ms: x.result.ms, ok: !!x.steps });
+    }
+    if (!x.steps) { st.intent = { used: false, reason: x.error ?? "no steps" }; return null; }
+    const g = ground(this.userCommand, x.steps);
+    if (!g.ok) { st.intent = { used: false, reason: g.reason, steps: x.steps }; return null; }
+    if (this.stopped) { st.cancelled = true; return "Stopped"; }
+    const browser = ctx.currentApp && /chrome|safari|opera|brave|edge|arc|firefox|vivaldi/i.test(ctx.currentApp) ? ctx.currentApp : undefined;
+    const run = await executePlan(g.plan, { native: this.native, focus: this.focus, app: ctx.currentApp, browser, dry: DRY, task, userCommand: this.userCommand, origin: "intent",
+      stopped: () => this.stopped, t0: this.sentAt });
+    st.intent = { used: true, steps: x.steps, outcome: run.outcome };
+    st.trace.steps.push(...run.steps.map((r) => ({ ...r, route: this.model })));
+    st.steps += run.steps.filter((r) => r.ok).length;
+    if (run.steps.length && !st.firstActionAt) st.firstActionAt = this.sentAt + run.steps[0].at;
+    if (!run.error) { st.actionsDoneAt = performance.now(); this.onActionsDone(st); return g.plan.label; }
+    if (run.steps.some((r) => r.safety === "blocked")) { st.blocked = run.error; return run.error; }
+    if (run.steps.some((r) => r.ok) || !handOff(run)) { st.providerError = { kind: "intent_failed", message: run.error }; return run.error; }
+    st.intent.reason = `native step failed: ${run.error}`;
+    return null; // nothing happened: the tool loop gets the command
+  }
+
+  // Does this model run on this Mac? The provider can be local while the model isn't (an Ollama cloud model).
+  modelLocal(model: string) { return this.llm.local && !isCloudModelName(this.llm.id, model); }
+
   private async loop(command: string, ctx: Context, smart: boolean, model?: string): Promise<TurnStats> {
-    const st = this.stats, lim = limits(), local = this.llm.local;
+    const st = this.stats, lim = limits(), task = this.task!;
     const vision = !!model && model === this.models.vision;
     this.model = model ?? (smart ? this.models.smart ?? this.models.fast : this.models.fast);
+    const local = this.modelLocal(this.model);
     Object.assign(st, { provider: this.llm.id, model: this.model, local, invalidToolCalls: 0, retries: 0, tokens: { input: 0, output: 0 } });
     const caps = await this.capabilities(this.model);
     const tools = this.offered(caps, smart, vision);
     const lite = this.lite(caps);
     this.currentApp = ctx.currentApp;
-    const byName = new Map(tools.map((t) => [t.name, t]));
+    const byName = new Map(tools.map((x) => [x.name, x]));
     const specs = tools.map(toolSpec);
     const messages: ChatMessage[] = [{ role: "system", content: systemPrompt("", local, lite) }];
     for (const h of this.history) messages.push({ role: "user", content: h.user }, { role: "assistant", content: h.assistant, reasoning: h.reasoning });
     messages.push({ role: "user", content: this.prompt(command, ctx) });
+    // The turn's requests stop when this turn is interrupted or when the whole task is stopped.
     const ctl = new AbortController();
     this.ctl = ctl;
-    const deadline = setTimeout(() => { st.limit = `took longer than ${lim.maxSeconds} s`; ctl.abort(); }, lim.maxSeconds * 1000);
-    let usd = 0, costSource: CostSource = local ? "local" : "unknown", priced = true, final = "", lastReasoning: string | undefined;
+    const onTaskStop = () => ctl.abort();
+    task.signal.addEventListener("abort", onTaskStop, { once: true });
+    const remainingMs = () => lim.maxSeconds * 1000 - (performance.now() - task.startedAt);
+    const deadline = setTimeout(() => { st.limit = `took longer than ${lim.maxSeconds} s`; ctl.abort(); }, Math.max(0, remainingMs()));
+    let costSource: CostSource = local ? "local" : "unknown", priced = true, final = "", lastReasoning: string | undefined, turnUsd = 0;
     let invalid = 0, retried = false;
     try {
-      for (let calls = 0; ; calls++) {
-        if (this.cancelled) { st.cancelled = true; break; }
+      // Intent mode: a small local model on a quick command translates it into known native steps; Blink runs them.
+      if (lite && local && !smart && !vision && this.llm.id === "ollama" && process.env.BLINK_INTENT !== "0" && task.spend.calls < lim.maxCalls) {
+        const done = await this.intentTurn(task, ctx, ctl.signal);
+        if (done !== null) final = done;
+      }
+      for (;;) {
+        if (final || st.blocked || (st.steps > 0 && !st.ok)) break;
+        if (this.stopped) { st.cancelled = true; break; }
         if (st.limit) break;
-        if (calls >= lim.maxCalls) { st.limit = `more than ${lim.maxCalls} model calls`; break; }
+        // Limits count the whole task: earlier attempts, other providers and helpers included.
+        if (task.spend.calls >= lim.maxCalls) { st.limit = `more than ${lim.maxCalls} model calls`; break; }
+        if (remainingMs() <= 0) { st.limit = `took longer than ${lim.maxSeconds} s`; break; }
         const health = available(this.llm.id);
         if (!health.ok) { st.providerError = { kind: "unavailable", message: `${this.llm.label} is ${health.reason}` }; break; }
-        const spend = canSpend({ provider: this.llm.id, model: this.model, local, taskSoFar: usd, estimate: worstCase(this.llm.id, this.model, approxTokens(messages), MAX_OUTPUT, local) });
+        const estimate = worstCase(this.llm.id, this.model, approxTokens(messages), MAX_OUTPUT, local);
+        const spend = canSpend({ provider: this.llm.id, model: this.model, local, taskSoFar: task.spend.usd, estimate });
         if (!spend.ok) { st.limit = spend.reason; break; }
+        const release = local ? () => {} : reserve(estimate);
         const at = performance.now();
         let res;
         try {
           res = await this.llm.chat({ model: this.model, messages, tools: specs, signal: ctl.signal, maxTokens: MAX_OUTPUT, reasoning: smart && !local ? "medium" : undefined, temperature: temperature(),
-            timeoutMs: Math.max(5000, lim.maxSeconds * 1000 - (performance.now() - this.sentAt)),
+            requireLocal: local, timeoutMs: Math.max(5000, remainingMs()),
             onFirstToken: (ms) => { if (st.ttftMs === undefined) st.ttftMs = ms; } });
           recordSuccess(this.llm.id);
         } catch (err) {
+          release();
           recordFailure(this.llm.id, err);
-          if (this.cancelled || (err instanceof ProviderError && err.kind === "cancelled")) { st.cancelled = !st.limit; break; }
+          if (this.stopped || (err instanceof ProviderError && err.kind === "cancelled")) { st.cancelled = !st.limit; break; }
           const e = err instanceof ProviderError ? err : new ProviderError("protocol", String(err));
-          // One retry, for transport errors only. The tool results already sent stay in the conversation, so no action repeats.
-          if (e.retryable && !retried && available(this.llm.id).ok) { retried = true; st.retries = (st.retries ?? 0) + 1; await sleep(600); calls--; continue; }
+          // One retry, for transport errors only. Tool results already sent stay in the conversation, and the task's
+          // action record refuses a tool call ID that already ran, so no action repeats.
+          if (e.retryable && !retried && available(this.llm.id).ok) {
+            retried = true; st.retries = (st.retries ?? 0) + 1;
+            await sleepUnless(Number(process.env.BLINK_RETRY_DELAY_MS ?? 600), ctl.signal);
+            continue;
+          }
           st.providerError = { kind: e.kind, message: redact(e.message) };
           break;
         }
+        // Every finished call is in the ledger at once, so daily and monthly limits see it before the next one.
+        const c = costOf(this.llm.id, this.model, res.usage, local);
+        recordUsage({ ts: new Date().toISOString(), provider: this.llm.id, model: this.model, local, tier: smart ? "smart" : "fast", calls: 1,
+          inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, usd: c.usd, costSource: c.source, ms: res.ms, ok: true });
+        release();
+        task.spend.calls++;
+        if (c.usd === null) { priced = false; task.spend.unknownCalls++; } else { turnUsd += c.usd; task.spend.usd += c.usd; }
+        if (c.source !== "unknown") costSource = c.source;
         st.modelCalls++;
         st.trace.calls.push({ at: Math.round(at - this.sentAt), ttft: res.ttftMs, end: Math.round(performance.now() - this.sentAt) });
         st.tokens!.input += res.usage.inputTokens ?? 0;
         st.tokens!.output += res.usage.outputTokens ?? 0;
-        const c = costOf(this.llm.id, this.model, res.usage, local);
-        if (c.usd === null) priced = false; else usd += c.usd;
-        costSource = c.source === "unknown" ? (costSource === "unknown" ? "unknown" : costSource) : c.source;
         lastReasoning = res.reasoning;
-        // A complete call the model wrote as text instead of in the tool-call format: recovered, then validated like any other.
-        if (!res.toolCalls.length && !res.invalidToolCalls.length) {
-          const rec = recoverTextCall(res.text, [...byName.keys()], (n) => Object.values(byName.get(n)?.inputSchema ?? {}).every((f) => f.isOptional()));
-          if (rec) { res = { ...res, text: "", toolCalls: [{ id: `text_${st.modelCalls}`, ...rec }] }; st.recoveredToolCalls = (st.recoveredToolCalls ?? 0) + 1; }
+        // A complete call a small local model wrote as text: recovered only in narrow, read-only or navigation forms.
+        if (lite && !res.toolCalls.length && !res.invalidToolCalls.length) {
+          const rec = recoverTextCall(res.text, [...byName.keys()].filter((n) => RECOVERABLE.has(n)), (n) => { const x = byName.get(n); return !!x && validateArgs(x, {}).ok; });
+          if (rec) { res = { ...res, text: "", toolCalls: [{ id: `text_${task.currentAttempt}_${st.modelCalls}`, ...rec }] }; st.recoveredToolCalls = (st.recoveredToolCalls ?? 0) + 1; }
         }
         messages.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, reasoning: res.reasoning });
         if (res.text) this.onText(res.text);
@@ -173,24 +242,30 @@ export class LoopAgent extends Agent {
         if (!res.toolCalls.length && !res.invalidToolCalls.length) { final = res.text; break; }
         const images: ContentPart[] = [];
         for (const call of res.toolCalls) {
-          const t = byName.get(call.name);
-          if (this.cancelled || st.blocked) { messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not run: the task was stopped." }); continue; }
-          if (!t) { invalid++; st.invalidToolCalls!++; messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `There is no tool called ${call.name}. Use one of: ${[...byName.keys()].join(", ")}.` }); continue; }
-          const v = validateArgs(t, call.arguments);
-          if (!v.ok) { invalid++; st.invalidToolCalls!++; messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: `Not run, invalid arguments: ${v.error}` }); continue; }
-          const out = await t.handler(v.value as never).catch((err): ToolResult => ({ content: [{ type: "text", text: `Tool failed: ${redact(String(err)).slice(0, 300)}` }], isError: true }));
-          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: toolText(out) });
+          const x = byName.get(call.name);
+          const reply = (content: string) => messages.push({ role: "tool", toolCallId: call.id, name: call.name, content });
+          if (this.stopped || st.blocked) { reply("Not run: the task was stopped."); continue; }
+          // A tool call ID that already ran (a repeated response, a duplicate in one response) never runs again.
+          if (task.toolCalls.has(call.id)) { invalid++; st.invalidToolCalls!++; reply("Not run: this tool call already ran."); continue; }
+          if (!x) { invalid++; st.invalidToolCalls!++; reply(`There is no tool called ${call.name}. Use one of: ${[...byName.keys()].join(", ")}.`); continue; }
+          const v = validateArgs(x, call.arguments);
+          if (!v.ok) { invalid++; st.invalidToolCalls!++; reply(`Not run, invalid arguments: ${v.error}`); continue; }
+          task.toolCalls.add(call.id);
+          const out = await x.handler(v.value as never).catch((err): ToolResult => ({ content: [{ type: "text", text: `Tool failed: ${redact(String(err)).slice(0, 300)}` }], isError: true }));
+          reply(toolText(out));
           for (const part of out.content) if (part.type === "image") images.push(part);
         }
         if (images.length) messages.push({ role: "user", content: [{ type: "text", text: "The look you asked for:" }, ...images.slice(-1)] });
-        if (st.blocked || this.cancelled) break; // a blocked or stopped action ends the task: no model gets another try at it
+        if (st.blocked || this.stopped) break; // a blocked or stopped action ends the task: no model gets another try at it
         if (invalid > MAX_INVALID) { st.providerError = { kind: "invalid_tool_calls", message: `${this.model} kept producing invalid tool calls (${invalid})` }; break; }
       }
     } finally {
       clearTimeout(deadline);
+      task.signal.removeEventListener("abort", onTaskStop);
       this.ctl = null;
     }
-    st.costUsd = local ? 0 : priced ? Math.round(usd * 1e7) / 1e7 : undefined;
+    if (this.stopped && !st.limit) st.cancelled = true;
+    st.costUsd = local ? 0 : priced ? Math.round(turnUsd * 1e7) / 1e7 : undefined;
     st.costSource = local ? "local" : priced ? costSource : "unknown";
     // No action taken means nothing changed: an empty reply, or a claim that an action command is done, is not a success.
     const clean = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0 && st.steps === 0;
@@ -202,8 +277,6 @@ export class LoopAgent extends Agent {
     st.ok = !st.blocked && !st.cancelled && !st.limit && !st.providerError && st.modelCalls > 0;
     st.result = st.blocked ?? (st.cancelled ? "Stopped" : st.limit ? `Stopped: ${st.limit}` : st.providerError ? st.providerError.message : final || "Done");
     if (st.ok && !st.actionsDoneAt && st.steps) st.actionsDoneAt = performance.now();
-    recordUsage({ ts: new Date().toISOString(), provider: this.llm.id, model: this.model, local, tier: smart ? "smart" : "fast", calls: st.modelCalls,
-      inputTokens: st.tokens!.input, outputTokens: st.tokens!.output, usd: st.costUsd ?? null, costSource: st.costSource!, ms: Math.round(performance.now() - this.sentAt), ok: st.ok });
     if (st.ok) {
       this.history.push({ user: command, assistant: final || "Done", reasoning: lastReasoning });
       while (this.history.length > 4 || this.history.reduce((n, h) => n + h.user.length + h.assistant.length, 0) > 3000) this.history.shift();
@@ -215,6 +288,10 @@ export class LoopAgent extends Agent {
   }
 }
 
+// Text recovery is limited to tools that only read or navigate. A model that writes "type_text …" or a press as
+// prose gets a failure, not an action.
+export const RECOVERABLE = new Set(["apps", "read_page", "find_text", "switch_tab", "open_app", "open_url"]);
+const sleepUnless = (ms: number, signal: AbortSignal) => new Promise<void>((r) => { const t = setTimeout(r, ms); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Unset: the provider's default. BLINK_TEMPERATURE=0.2 makes small local models pick tools more consistently.
 const temperature = () => (process.env.BLINK_TEMPERATURE ? Number(process.env.BLINK_TEMPERATURE) : undefined);
