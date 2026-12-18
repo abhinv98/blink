@@ -1,8 +1,15 @@
-.studio { position:relative; display:grid; grid-template-columns:46% 48%; justify-content:space-between; align-items:start; padding:clamp(172px,12vw,214px) var(--m) 78px; min-height:max(88svh,760px); overflow:hidden; }
-.greeting { padding-bottom:min(24vw,330px); }
-.greeting h1 { font-size:clamp(5rem,8.8vw,10rem); letter-spacing:-.045em; line-height:.92; }
-.greeting p { margin:26px 0 16px; font:300 clamp(1.25rem,1.72vw,1.85rem)/1.32 var(--display); max-width:28ch; }
-#note { position:relative; z-index:1; background:var(--accent); border:3px solid; border-radius:clamp(22px,3vw,46px); padding:clamp(26px,3vw,54px); display:grid; gap:24px; box-shadow:0 7px var(--ink); align-self:start; width:100%; max-width:820px; justify-self:center; }
+/* Room and actor scale together. Leave a clear ledge below the navigation. */
+.studio {
+  --room: min(46vw, max(450px, 66svh), 620px);
+  position:relative; display:grid; grid-template-columns:46% 48%;
+  justify-content:space-between; align-items:start;
+  padding:calc(76px + var(--room)*.222) var(--m) 85px;
+  min-height:calc(100svh - 92px); overflow:hidden;
+}
+.greeting { margin-top:-28px; margin-bottom:calc(var(--room)*.49 - 60px); }
+.greeting h1 { font-size:clamp(4.6rem,min(8.8vw,14svh),10rem); letter-spacing:-.045em; line-height:.92; }
+.greeting p { margin:22px 0 0; font:300 clamp(1.18rem,1.72vw,1.6rem)/1.32 var(--display); max-width:28ch; }
+#note { position:relative; z-index:1; background:var(--accent); border:3px solid; border-radius:clamp(22px,3vw,46px); padding:clamp(24px,min(3vw,4svh),50px); display:grid; gap:clamp(16px,2.3svh,24px); box-shadow:0 7px var(--ink); align-self:start; width:100%; max-width:820px; justify-self:center; }
 #note label { font:500 1rem/1.4 var(--text); }
 #note input, #note textarea { display:block; width:100%; border:0; border-bottom:2px solid; border-radius:0; padding:10px 0; color:inherit; font:400 clamp(1.05rem,1.55vw,1.55rem)/1.35 var(--text); background:transparent; resize:none; }
 #note ::placeholder { color:#53602a; }
@@ -13,51 +20,77 @@
 .send button:hover svg { transform:translate(3px,-3px); }
 #status { font-size:.94rem; line-height:1.3; }
 #actor { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:2; }
-#house { position:absolute; bottom:0; width:min(47%,630px); left:var(--m); cursor:pointer; }
+#house { position:absolute; bottom:12px; width:var(--room); left:var(--m); cursor:pointer; }
 #house svg { width:100%; }
 #house button { position:absolute; cursor:pointer; padding:0; border:0; background:transparent; border-radius:50%; }
-#house button:hover { background:#ffe12526; }
 #house [data-act=light] { left:35%; top:15%; width:16%; height:30%; }
 #house [data-act=sky] { left:11%; top:41%; width:18%; height:34%; }
 #house [data-act=leaf] { left:1%; top:65%; width:16%; height:35%; }
-#house [data-act=music] { left:18%; top:75%; width:16%; height:25%; }
-#house [data-act=tea] { left:34%; top:47%; width:26%; height:53%; }
+#house [data-act=music] { left:18%; top:70%; width:16%; height:30%; }
+#house [data-act=tea] { left:34%; top:47%; width:28%; height:53%; }
 #house [data-act=knock] { left:65%; top:47%; width:18%; height:53%; }
 #house [data-act=coat] { left:85%; top:39%; width:15%; height:61%; }
-#house.night .sky { fill:#25304f; }
+#house.night .sky { fill:var(--ink); }
+.moon { opacity:0; }
+.night .moon { opacity:1; }
+#light { opacity:.1; }
+#door { transform-origin:382px 180px; }
+#coat { transform-origin:454px 230px; }
+#house :is(#radio,#plant,#lamp,#window) { transform-box:fill-box; transform-origin:bottom; }
+#house #lamp { transform-origin:top; }
+#landscape { position:absolute; bottom:0; left:0; width:100%; height:140px; pointer-events:none; }
+@media(prefers-reduced-motion:no-preference) {
+  #light, .sky, .moon { transition:fill .35s, opacity .35s; }
+  #house :is(#radio,#plant,#lamp,#window,#coat) { transition:scale .2s var(--ease); }
+  #house:has([data-act=music]:hover) #radio, #house:has([data-act=leaf]:hover) #plant,
+  #house:has([data-act=light]:hover) #lamp, #house:has([data-act=sky]:hover) #window,
+  #house:has([data-act=coat]:hover) #coat { scale:1.06; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .tools #pause, .tools #replay { display:none; }
+}
 #house.bright #light { opacity:.68; }
 #house.in-transit { pointer-events:none; }
-.landing { border-top:4px solid; display:flex; align-items:center; justify-content:space-between; padding:32px var(--m); gap:20px; font-size:var(--step-small); font-weight:500; }
+.landing { display:flex; align-items:center; justify-content:space-between; padding:24px var(--m); gap:20px; font-size:var(--step-small); font-weight:500; }
 .tools { display:flex; gap:8px; }
 .tools button { font:inherit; border:0; border-radius:32px; padding:0 16px; min-height:44px; display:inline-flex; gap:6px; align-items:center; color:inherit; background:var(--surface); cursor:pointer; }
 .tools button:hover,.tools [aria-pressed=true] { background:var(--accent); }
-@media(max-width:900px) {
-  .send { flex-wrap:wrap; }
-  .studio { padding-top:150px; }
-  .greeting h1 { font-size:9vw; }
+
+@media(min-width:761px) and (max-height:800px) {
+  #note { gap:15px; padding-block:22px; }
+  #note textarea { height:5.2em; }
+  .greeting { margin-top:-39px; }
+  .greeting p { margin-top:16px; }
 }
-@media(max-width:760px) {
-  .studio { display:block; padding-top:108px; padding-bottom:min(55vw,325px); }
-  .greeting { padding:0 0 104px; }
-  .greeting h1 { font-size:clamp(3.4rem,15vw,6rem); }
-  .greeting h1 br { display:none; }
-  .greeting p { margin:18px 0 0; font-size:1.2rem; }
-  #note { gap:17px; padding:22px; }
-  #house { width:min(94%,580px); }
-  .landing { padding-block:22px; flex-wrap:wrap; gap:14px; }
-  .landing p { order:3; width:100%; }
+@media(max-width:1030px) {
+  .send, .landing { flex-wrap:wrap; }
+  .send { gap:6px; }
   .tools button { padding:0 12px; }
 }
-@media(min-width:761px) {
-  .studio { padding-top:clamp(145px,10.8vw,176px); padding-bottom:32px; min-height:max(86svh,684px); }
-  .greeting { padding-bottom:min(21.8vw,294px); }
-  .greeting h1 { font-size:clamp(4.8rem,min(8.8vw,14svh),10rem); }
-  .greeting p { font-size:clamp(1.25rem,1.72vw,1.6rem); }
+@media(max-width:760px) {
+  .studio { --room:min(calc(100vw - var(--m)*2),540px); display:block; padding-top:94px; padding-bottom:calc(var(--room)*.52 + 29px); }
+  .greeting { margin:0 0 calc(var(--room)*.225 + 18px); }
+  .greeting h1 { font-size:clamp(2.6rem,14.8vw,6rem); }
+  .greeting h1 br { display:none; }
+  .greeting p { margin:14px 0 0; font-size:1.12rem; max-width:38ch; }
+  #note { gap:14px; padding:20px; }
+  #note textarea { height:5.2em; }
+  #house { left:calc((100% - var(--room))/2); }
+  .landing { padding-block:18px; gap:14px; }
+  .landing p { order:3; }
+  .tools { gap:5px; }
+}
+@media(max-width:490px) {
+  .tools { width:100%; }
+  .landing p { order:0; }
 }
 
-#landscape { position:absolute; bottom:0; width:100%; height:140px; pointer-events:none; }
-#house { bottom:13px; }
-.landing { border-top:0; }
-#door { transform-origin:390px 180px; }
-#coat { transform-origin:460px 230px; }
-@media(max-width:760px){.studio { padding-bottom:min(58vw,350px); }}
+@media(max-width:490px) and (max-height:880px) {
+  .studio { padding-top:86px; padding-bottom:calc(var(--room)*.49 + 22px); }
+  .greeting { margin-bottom:calc(var(--room)*.222 + 11px); }
+  .greeting p { margin-top:10px; }
+  #note { gap:11px; padding:16px 18px; }
+  #note input, #note textarea { padding:6px 0; }
+  #note textarea { height:4.65em; }
+  .send button { min-height:50px; }
+}

@@ -32,28 +32,49 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const clamp = v => Math.min(1, Math.max(0, v));
 const smooth = v => clamp(v) ** 2 * (3 - 2 * clamp(v));
 const mix = (a,b,t) => a + (b-a)*t;
-let lastPaint = 0;
-let w, h, unit, ledge, perch, land, limit, seat, homeX, pixel, start, frame;
-let reaction = "", reacted = -10, audio, audible = false, lastNote = -1;
 const world = $("landscape"), g = world.getContext("2d");
+const mobile = matchMedia("(max-width: 760px)");
+const pi = Math.PI;
+const pulse = u => Math.sin(pi * clamp(u));
+const at = (t, from, to) => smooth((t-from)/(to-from));
+const launch = 2.7, touchdown = 3.65, departure = 4.24;
+let w, h, unit, ledge, perch, land, limit, seat, homeX, pixel, travel, arrival, steps;
+let elapsed = 0, lastTime, lastPaint, lastWorld, frame, visible = false, paused = false;
+let reaction = "", reacted = -10, audio, audible = false, lastNote = -1;
+let gaze, atHome = false;
 house.hidden = false;
 function measure() {
-  w = stage.clientWidth;
-  h = stage.clientHeight - 13;
+  const rect = stage.getBoundingClientRect();
+  const card = form.getBoundingClientRect();
+  w = rect.width;
+  h = rect.height - 12;
   pixel = Math.min(devicePixelRatio, 2);
-  canvas.width = w * pixel;
-  canvas.height = (h+13) * pixel;
-  world.width = w * pixel; world.height = 140 * pixel;
-  unit = house.offsetWidth / 500;
-  homeX = house.offsetLeft;
+  canvas.width = Math.ceil(w * pixel);
+  canvas.height = Math.ceil(rect.height * pixel);
+  world.width = canvas.width;
+  world.height = 140 * pixel;
+  unit = house.getBoundingClientRect().width / 500;
+  homeX = parseFloat(getComputedStyle(house).left);
   seat = homeX + 236 * unit;
-  perch = form.offsetLeft + form.offsetWidth * .26;
-  ledge = form.offsetTop;
-  land = w <= 760 ? .83 * w : form.offsetLeft - unit * 18;
-  limit = homeX + house.offsetWidth + 12;
+  ledge = card.top - rect.top;
+  // Jump clear of the form fields, even with the keyboard open.
+  perch = mobile.matches ? card.right - rect.left - 76*unit : card.left - rect.left + 91*unit;
+  land = mobile.matches ? w-49*unit : card.left - rect.left - 48*unit;
+  limit = homeX + 510*unit;
+  travel = (limit + land - seat)/unit;
+  steps = 2 * Math.round(travel/100);
+  const nextArrival = departure + steps * .34;
+  // Keep the current beat when rotating a phone or resizing a window.
+  if (arrival && elapsed > departure) {
+    const before = elapsed;
+    elapsed = elapsed >= arrival ? nextArrival + elapsed - arrival
+      : departure + (elapsed - departure)*(nextArrival - departure)/(arrival - departure);
+    reacted += elapsed-before;
+  }
+  arrival = nextArrival;
+  lastWorld = lastPaint = undefined;
+  requestPaint();
 }
-new ResizeObserver(measure).observe(stage);
-measure();
 
 function line(points, width = 4, color = ink) {
   c.beginPath();
@@ -92,233 +113,388 @@ $("sound").onclick = () => {
 
 function react(what) {
   reaction = what;
-  reacted = performance.now()/1000;
-  if (what === "sky") house.classList.toggle("night");
+  reacted = elapsed;
+  if (what === "sky") {
+    house.classList.toggle("night");
+    lastWorld=undefined;
+  }
   if (what === "light") house.classList.toggle("bright");
   const item = $(({leaf:"plant",music:"radio",coat:"coat",light:"lamp",sky:"window"})[what]);
-  if (item && !reduced.matches) {
-    item.style.transformBox = "fill-box";
-    item.style.transformOrigin = what === "light" ? "top" : "bottom";
-    item.animate({ transform:["rotate(0)","rotate(-9deg)","rotate(7deg)","rotate(-3deg)","rotate(0)"] },550);
+  if (item && !reduced.matches && !paused) {
+    item.animate({rotate:["0deg","-9deg","7deg","-3deg","0deg"]},550);
   }
+  lastPaint = undefined;
+  requestPaint();
 }
 house.onclick = e => react(e.target.closest("button")?.dataset.act || "knock");
+stage.addEventListener("pointermove", e => {
+  if (e.pointerType === "mouse") gaze = [e.clientX, e.clientY];
+});
+stage.addEventListener("pointerleave", () => { gaze = null; });
 
-// The scenery moves in three planes, with the nearest tread locked to the feet.
-function ground(offset,t) {
-  g.setTransform(pixel,0,0,pixel,0,127);
-  g.clearRect(0,-127,w,140);
-  g.lineJoin=g.lineCap="round";
+// The contour lines echo the layered island on Progress. Only the tread
+// moves at full speed. All distances, including the baseline, are CSS pixels.
+const contours = new Path2D("M0 0 C100 0 114 -41 197 -41 S310 0 400 0 S533 -22 583 -22 S653 0 720 0");
+const leaves = new Path2D("M0 0 Q-1 -17 -14 -18 Q-15 -5 0 0 Q3 -26 18 -26 Q18 -7 0 0Z");
+function ground(offset) {
+  g.setTransform(pixel,0,0,pixel,0,128*pixel);
+  g.clearRect(0,-128,w,140);
+  g.lineJoin = g.lineCap = "round";
+  g.strokeStyle = ink;
   g.save();
-  g.scale(unit,unit);
-  const width=w/unit, d=offset/unit;
-  for (let j=0;j<2;j++) {
-    g.fillStyle=j?"#d6e6d8":"#e7efe7";
-    for(let i=-2;i<width/210+2;i++){
-      const x=i*210+(d*(j?.48:.19)+j*94)%210;
-      g.beginPath();g.ellipse(x,12,145,j?39:62+12*Math.cos(i*5),0,0,Math.PI*2);g.fill();
+  g.beginPath(); g.rect(offset,-128,w-offset,128); g.clip();
+  const scale = Math.min(unit,1);
+  g.scale(scale,scale);
+  const width = w/scale, distance = (offset-limit)/scale;
+  // Anchor the final valley just beyond the rack. The rightmost sun
+  // sits between the trees, independent of viewport width.
+  const span=mobile.matches ? width : (w-limit)/scale;
+  const start=mobile.matches ? width*.95+distance*.94 : width-span+distance*.28;
+  const stretch=span/720;
+  const night=house.classList.contains("night");
+  // Fade out the last sliver of scenery as the room fills a phone.
+  if (mobile.matches) g.globalAlpha=1-at(offset/limit,.68,.94);
+  g.lineWidth = 2;
+  for (let x=start;x>-span;x-=span) {
+    g.save();
+    g.translate(x,0);
+    const sun=span*.35;
+    if (x===start) {
+      g.fillStyle=night ? ink : yellow;
+      g.beginPath(); g.arc(sun,-29,30,0,2*pi); g.fill(); g.stroke();
+      if (night) {
+        g.fillStyle="#f7f7f7";
+        g.beginPath(); g.arc(sun+11,-36,24,0,2*pi); g.fill();
+      }
+      g.beginPath();
+      for (const [dx,dy] of [[55,-45],[77,-53]]) {
+        g.moveTo(sun+dx-7,dy-3);
+        g.quadraticCurveTo(sun+dx-1,dy-4,sun+dx,dy+2);
+        g.quadraticCurveTo(sun+dx+1,dy-4,sun+dx+7,dy-3);
+      }
+      g.stroke();
     }
-  }
-  for(let i=-2;i<width/215+1;i++){
-    const x=i*215+(d*.63)%215;
-    g.fillStyle="#a4c7ae";
-    g.beginPath();g.roundRect(x,-55,25,61,14);g.fill();
-    g.beginPath();g.roundRect(x+20,-36,21,49,12);g.fill();
-    g.strokeStyle="#628e72";g.lineWidth=2;
-    g.beginPath();g.moveTo(x+12,0);g.lineTo(x+12,-39);g.moveTo(x+12,-12);g.lineTo(x+29,-24);g.stroke();
-  }
-  g.strokeStyle=ink;g.lineWidth=2;
-  for(let x=d%119-119;x<width;x+=119){
-    g.beginPath();g.moveTo(x,-2);g.lineTo(x-5,-9);g.moveTo(x,-2);g.lineTo(x+5,-12);g.stroke();
-    const dx=x+62+2*Math.sin(x*.1+t*3);
-    g.beginPath();g.moveTo(x+62,0);g.lineTo(dx,-15);g.stroke();
-    g.fillStyle="#fff";
-    for(let i=0;i<5;i++){
-      g.beginPath();g.arc(dx+Math.cos(i*1.257)*4,-17+Math.sin(i*1.257)*4,3.6,0,7);g.fill();
+    g.scale(stretch,1);
+    g.fillStyle = "#f7f7f7";
+    for (let i=0;i<5;i++) {
+      g.fill(contours); g.stroke(contours);
+      g.translate(-4,6);
     }
-    g.fillStyle=yellow;g.beginPath();g.arc(dx,-17,3.6,0,7);g.fill();g.stroke();
+    g.restore();
+  }
+  for (let x=width+distance*.66;x>-span;x-=span) {
+    g.save(); g.translate(x-span*.31,0);
+    for (const [dx,height,fill] of [[-21,55,"white"],[0,39,yellow]]) {
+      g.fillStyle=fill;
+      g.beginPath(); g.roundRect(dx-13,-height,26,height-8,13); g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(dx,0); g.lineTo(dx,-height*.61); g.lineTo(dx+5,-height*.61-5); g.stroke();
+    }
+    g.translate(-span*.15,0); g.fillStyle=ink; g.fill(leaves);
+    g.translate(-span*.45,3); g.scale(.7,.7); g.fillStyle=yellow; g.fill(leaves); g.stroke(leaves);
+    g.restore();
   }
   g.restore();
-  g.fillStyle=ink;g.fillRect(0,-1,w,14);
-  g.strokeStyle=yellow;g.lineWidth=3;
-  for(let x=offset%40-40;x<w;x+=40){
-    g.beginPath();g.moveTo(x,6);g.lineTo(x+17,6);g.stroke();
+  g.fillStyle=ink; g.fillRect(0,-1.5,w,4);
+  g.lineWidth=2;
+  for (let x=offset%32-32;x<w+7;x+=32) {
+    g.beginPath(); g.moveTo(x,2); g.lineTo(x-6,9); g.stroke();
   }
 }
 
-// Body coordinates are in the same units as the illustrated room.
-function person(t, now, phase, walk, jump, sit, climb) {
-  const climbing = t < 2.15, jumping = t >= 2.65 && t < 3.52;
-  const age = now - reacted, active = age < 2;
-  const act = active ? reaction : "";
-  const wave = ["coat","knock","mail"].includes(act);
-  const sway = Math.cos(phase), bob = (1-Math.cos(phase*2))*2.2*walk;
-  const breath = Math.sin(t*2.8)*sit;
-  const reachCup = smooth((t-9.1)/.36)-smooth((t-9.5)/.54);
-  const dance = act === "music" ? Math.sin(age*14) : 0;
-  const bend = 21*Math.sin(Math.PI*clamp((t-2.24)/.41)) + 23*Math.sin(Math.PI*clamp((t-3.52)/.33)) - 5*Math.sin(Math.PI*clamp((t-3.85)/.23)) + 15*Math.sin(Math.PI*clamp((t-1.52)/.59));
-  const hip = -44 + sit*9 + bend - bob;
-  const shoulder = hip-32 + breath + bend*.43 - Math.abs(dance)*5;
-  const lean = -6*walk + sit*6 + dance*7 - bend*.42 - reachCup*21 - 9*Math.sin(t*5)*Number(climbing);
-  const sip = smooth((t-10)/.3) * (act === "tea" ? smooth(age*4)*smooth((2-age)*3) : smooth((Math.sin((t-10.1)*1.75)+.1)*1.6));
-  const headY = shoulder-15 - (act === "knock" ? 5 : 0);
-  const waving = wave && sit;
-  // Knees and elbows bend between their anchored ends.
+function cup(x,y,sip,t) {
+  c.save(); c.translate(x,y);
+  c.rotate(sip*.54);
+  c.strokeStyle=ink; c.lineWidth=2.6;
+  c.beginPath(); c.arc(10,-1,5,0,pi*2); c.stroke();
+  c.beginPath(); c.roundRect(-10,-7,20,15,[2,2,7,7]); c.fillStyle="white"; c.fill(); c.stroke();
+  line([-8,-3,8,-3],2,yellow);
+  c.restore();
+  c.save(); c.translate(x,y);
   for (const side of [-1,1]) {
-    const u = (phase/(2*Math.PI)+(side===1?.5:0))%1;
-    const swing = clamp((u-.5)*2);
-    const lift = Math.sin(swing*Math.PI);
-    const stride = u<.5 ? -22+88*u : 22-44*smooth(swing);
-    const kneeUp = side===-1 ? Math.sin(Math.PI*clamp((t-1.02)/.81)) : 0;
-    const toe = mix(mix(side*10,stride,walk) + side*jump*10 - 21*kneeUp,-26+side*8,sit);
-    const footY = -4-lift*16*walk-jump*(side===1?30:19)-kneeUp*54;
-    // Two equal-length leg segments bend towards the direction of travel.
-    const dy=footY-hip, dist=Math.hypot(toe,dy)||1;
-    const bendKnee=Math.sqrt(Math.max(0,24*24-dist*dist/4));
-    const kx=mix(toe/2-dy*bendKnee/dist,toe-2,sit);
-    const ky=mix((hip+footY)/2+toe*bendKnee/dist,hip,sit);
-    line([0,hip,kx,ky,toe,footY],5);
-    c.save(); c.translate(toe,footY);c.rotate(-lift*.65+side*jump*.65);
-    pill(-11,-4,16,8,ink);line([-8,0,-4,0],2,yellow);c.restore();
-  }
-  line([0,hip,lean,shoulder-7],6);
-  const pickup=smooth((t-9.48)/.56);
-  const cupX = mix(-68,lean-34+13*sip,pickup), cupY = mix(-40,shoulder+13-18*sip,pickup);
-  for (const side of [-1,1]) {
-    const stride = side*sway*walk;
-    let handX = lean+side*(12+18*jump)+stride*23;
-    let handY = shoulder+29-16*Math.abs(stride)-jump*27;
-    if (climbing) {
-      const reach = 1-smooth((t-1.66)/.49);
-      handX = mix(handX,side*23,reach);
-      handY = mix(handY,-94*(1-climb),reach);
-    }
-    if (side===-1) {
-      handX = mix(handX,cupX+7,smooth((t-9.08)/.38)); handY = mix(handY,cupY,smooth((t-9.08)/.38));
-    } else if (waving) {
-      handX = 38+9*Math.sin(age*18); handY = shoulder-26;
-    }
-    const elbow = waving && side===1 ? 34 : (lean+handX)/2+side*5+6*walk;
-    line([lean,shoulder,elbow,(shoulder+handY)/2+7+8*jump,handX,handY],4.6);
-    pill(handX-4,handY-4,8,8,ink);
-  }
-  c.save();
-  c.translate(lean,headY);
-  c.rotate((act==="sky"||act==="light" ? .28 : act==="leaf" ? -.25 : -.1*sip) + dance*.14 + sway*walk*.1 - .16*jump);
-  pill(-31,-16,62,32,ink);
-  const shut = t%3.4<.15 || sip>.92 || act==="leaf";
-  for (const side of [-1,1]) {
-    c.save();c.translate(side*13,0);
-    c.beginPath(); c.moveTo(-9,-2); c.quadraticCurveTo(0,6,9,-2);
-    if (shut) {
-      c.strokeStyle=yellow;c.lineWidth=2.4;c.stroke();
-      for(const dx of [-5,0,5]) line([dx,1,dx*1.26,4],2,yellow);
-    } else {
-      c.quadraticCurveTo(0,-12,-9,-2); c.fillStyle=yellow;c.fill();
-      pill((waving?2:-2)-3,-5,6,6,ink);
-    }
-    c.restore();
+    const v=(t*.77+side*.25+1)%1;
+    c.globalAlpha=(1-sip)*(1-v)*.68;
+    const dx=side*4;
+    c.beginPath(); c.moveTo(dx,-11);
+    c.bezierCurveTo(dx+5,-15,dx-7,-18,dx+3*Math.sin(t*5),-21-12*v);
+    c.strokeStyle=ink; c.lineWidth=1.6; c.stroke();
   }
   c.restore();
-  if (sit>.01) {
-    c.save();c.translate(cupX,cupY);c.scale(sit,sit); c.rotate(sip*.58);
-    c.beginPath();c.arc(10,0,5,0,Math.PI*2);c.lineWidth=3;c.strokeStyle=ink;c.stroke();
-    c.beginPath();c.roundRect(-10,-7,20,15,[1,1,6,6]);c.fillStyle="white";c.fill();c.stroke();
-    for(const dx of [-4,3]) {
-      const v=(t*.8+(dx+4)/14)%1;
-      c.globalAlpha=1-v;
-      c.beginPath();c.moveTo(dx,-10);c.bezierCurveTo(dx+6,-14,dx-7,-18,dx+2*Math.sin(t*6),-20-13*v);
-      c.lineWidth=1.8;c.stroke();
-    }
-    c.restore();
-  }
-  if (walk || act==="music") {
-    const clock = walk ? t-4 : age;
-    whistle(Math.max(0,Math.floor(clock*3.5)));
-    for(let i=0;i<2;i++) {
-      const u=(clock*1.4+i*.5)%1;
-      c.globalAlpha=1-u;text(i?"♫":"♪",-45-u*28,headY-5-24*u,19); c.globalAlpha=1;
-    }
-  } else if (active) {
-    text(({mail:"✉",tea:"♥",knock:"!",light:"!",sky:"☾",leaf:"♥",coat:"?"})[act]||"Hi!",-45,headY-22,21);
-  }
 }
 
-let lastWorld, staticWorld;
-function paint(ms) {
-  const now=ms/1000, t = reduced.matches ? 11 : (ms-start)/1000;
-  if (t>10 && ms-lastPaint < (reduced.matches ? 200 : 40)) { frame=requestAnimationFrame(paint); return; }
-  lastPaint=ms;
-  const progress=clamp((t-4.07)/4.58);
-  // Ease only at departure and arrival, keeping the middle steps even.
-  const ramp=.14;
-  const p=(progress<ramp ? progress**2/(2*ramp) : progress>1-ramp ?
-    1-ramp-(1-progress)**2/(2*ramp) : progress-ramp/2)/(1-ramp);
-  const travel=limit+land-seat;
-  const offset=limit*p;
-  const sit=smooth((t-8.65)/.6);
-  house.style.transform='translateX('+(offset-limit)+'px)';
-  house.inert = t<8.65;
-  house.classList.toggle("in-transit", t<8.65);
-  c.setTransform(pixel,0,0,pixel,0,0);c.clearRect(0,0,w,h+13);
-  c.lineCap=c.lineJoin="round";
-  if (t<9 || lastWorld !== offset || reduced.matches !== staticWorld) {
-    ground(offset,t);
-    lastWorld=offset; staticWorld=reduced.matches;
-  }
-  const a=clamp((t-2.65)/.87), arc=4*a*(1-a);
-  const climb = .42*smooth((t-.14)/.44)-.1*smooth((t-.58)/.35)+.68*smooth((t-.95)/1.03);
-  const x=mix(perch,land,a)+(seat-land)*p;
-  const y=mix(ledge+unit*94*(1-climb),h,a*a)-arc*unit*24;
-  const inside=(x-homeX+limit-offset)/unit;
-  $("door").style.transform="scaleX("+(-1.9+2.9*(smooth((489-inside)/62)-smooth((340-inside)/86)))+")";
-  if(t<9) $("coat").style.transform="rotate("+(Math.sin(t*21)*7*Math.max(0,1-Math.abs(inside-447)/75))+"deg)";
-  if(t>2.65) {
-    c.save();c.translate(x,h-2);c.scale(unit,unit);
-    c.fillStyle="rgba(13,42,28,.19)";c.beginPath();c.ellipse(0,0,12+19*a,3+2*a,0,0,Math.PI*2);c.fill();
+// A pair of Blink marks. The bottom lid and three lashes become the logo
+// as each eye shuts. Clip the moving pupils to the open almond.
+function eye(side, open, dx, dy) {
+  c.save(); c.translate(side*14,0);
+  c.beginPath(); c.moveTo(-10,-1); c.quadraticCurveTo(0,6+6*open,10,-1);
+  c.quadraticCurveTo(0,6-22*open,-10,-1);
+  c.fillStyle=yellow; c.fill(); c.strokeStyle=yellow; c.lineWidth=1.6; c.stroke();
+  if (open>.12) {
+    c.save(); c.clip();
+    c.translate(dx,dy-1);
+    pill(-5,-5,10,10,ink); pill(.4,-3.5,2.7,2.7,yellow);
     c.restore();
   }
-  if(t>8.65){
-    for(let i=0;i<3;i++){
-      const v=(t*.41+i/3)%1;
-      c.globalAlpha=(1-v)*.35*smooth((t-8.65)/.8);
-      const size=unit*(7+v*18);
-      pill(homeX+unit*(98-31*v+7*Math.sin(v*9))-size/2,h-unit*(207+54*v),size*1.4,size,"#729888");
+  if (open<.45) {
+    for (const x of [-6,0,6]) line([x,2,x*1.28,2+4*(1-open)],2.1,yellow);
+  }
+  c.restore();
+}
+
+// Solve a hinged limb from its two ends. Hands stay on the ledge while
+// the shoulders rise, and knees fold when the soles meet the ground.
+function limb(x,y,tx,ty,length,side,weight) {
+  const dx=tx-x, dy=ty-y, d=Math.hypot(dx,dy)||.01;
+  const bend=side*Math.sqrt(Math.max(0,length**2-d*d/4))/d;
+  line([x,y,(x+tx)/2-dy*bend,(y+ty)/2+dx*bend,tx,ty],weight);
+}
+
+// Alternate the swing foot. Its partner stays planted in moving world
+// coordinates, including the shorter first and last steps.
+function foot(side, distance) {
+  const stride=travel/steps;
+  const s=distance/stride;
+  const i=2*Math.floor((s+(side===1?1.5:.5))/2)+(side===1?0:1);
+  if (i>steps) return [distance-travel+side*10,0];
+  const start=Math.max(0,i-.5), end=Math.min(steps,i+.5);
+  const u=clamp((s-start)/(end-start));
+  const from=i<2 ? side*10 : -(i-1)*stride;
+  const to=i>=steps-1 ? -travel+side*10 : -(i+1)*stride;
+  const lift=pulse(u);
+  return [distance+mix(from,to,smooth(u)),lift];
+}
+
+function person(t, x, y, rise, air, distance, walk, inside) {
+  const home=t-arrival, sit=at(home,.06,.71);
+  const age=paused || reduced.matches ? .55 : elapsed-reacted, act=age<2.2 ? reaction : "";
+  const response=at(age,0,.2)-at(age,1.6,2.2);
+  const dance=act==="music" ? response*Math.sin(age*14) : 0;
+  const wave=["knock","mail","coat"].includes(act) ? response*sit : 0;
+  const startled=act==="knock" ? pulse(age/.48) : 0;
+  const beat=pi*distance*steps/travel;
+  const bend=18*pulse((t-1.36)/.69)+17*pulse((t-2.29)/.41)
+    +19*pulse((t-touchdown)/.36)-4*pulse((t-touchdown-.36)/.21);
+  const pickup=at(home,1.3,2.02), reach=at(home,.78,1.3)-pickup;
+  const glance=act==="sky"||act==="light" ? response : 0;
+  const automaticSip=pulse((Math.max(0,home-2.4)%5.7)/2.15)**1.5;
+  const sip=act==="tea" ? mix(automaticSip,1,response*pickup)
+    : automaticSip*(1-wave)*(1-glance);
+  const hip=-45+sit*6+bend+walk*(4*Math.sin(beat)**2-1.5)+air*5;
+  const shoulder=hip-32+sit*1.3*Math.sin(t*2.4)+bend*.61+reach*10-6*Math.abs(dance)-6*startled;
+  const lean=-6*walk+sit*5+dance*6-bend*.43-33*reach-5*sip-6*pulse((t-.54)/.95);
+  const head=shoulder-15;
+  const grip=1-at(t,1.6,1.96);
+  const cupX=mix(163-inside,lean-37+12*sip,pickup);
+  const cupY=mix(-51,shoulder+18-17*sip,pickup);
+
+  for (const side of [1,-1]) {
+    const [step,lift]=foot(side,distance);
+    const hook=side===-1 ? pulse((t-1.09)/.61) : pulse((t-1.44)/.56);
+    const toe=mix(step+side*air*16+side*hook*10,-34+side*8,sit);
+    const sole=-4-16*lift-air*(side===1?32:14)-hook*(side===1?19:32);
+    // Both shins drop vertically from the chaise when seated.
+    const knee=Math.sqrt(Math.max(0,26**2-((sole-hip)**2+toe**2)/4));
+    const angle=Math.atan2(toe,sole-hip);
+    const facing=mix(side, -1, Math.max(walk,air));
+    const spread=.4+.6*Math.max(walk,air,at(bend,0,13));
+    const kx=mix(toe/2+facing*Math.cos(angle)*knee*spread,toe+4,sit);
+    const ky=mix((hip+sole)/2-facing*Math.sin(angle)*knee,hip,sit);
+    if (walk>0) line([0,hip,kx,ky,toe,sole],8,"#fff");
+    line([0,hip,kx,ky,toe,sole],5);
+    c.save(); c.translate(toe,sole); c.rotate(-lift*.64+side*air*.61);
+    pill(-11,-4,16,8,ink); line([-8,.6,-3,.6],2,yellow); c.restore();
+  }
+  if (walk>0) line([0,hip,lean,shoulder-5],9,"#fff");
+  line([0,hip,lean,shoulder-5],6);
+
+  for (const side of [-1,1]) {
+    const swing=side*Math.sin(beat)*walk;
+    let handX=lean+side*(14*(1-walk)+20*air)+swing*29;
+    let handY=shoulder+32-13*Math.abs(swing)-air*32;
+    handX=mix(handX,side*24,grip);
+    handY=mix(handY,-rise,grip);
+    if (side===-1) {
+      const hold=at(home,.73,1.3);
+      handX=mix(handX,cupX+12,hold);
+      handY=mix(handY,cupY+5*sip,hold);
+    } else {
+      handX=mix(handX,22,sit);
+      handY=mix(handY,-44,sit);
+      handX=mix(handX,48+7*Math.sin(age*17),wave);
+      handY=mix(handY,shoulder-20,wave);
+    }
+    const fold=side===1 ? -1+2*wave : 1-2*Math.max(sit,walk);
+    limb(lean,shoulder,handX,handY,19,fold,4.5);
+    pill(handX-4.5,handY-4.5,9,9,ink);
+  }
+
+  c.save();
+  // A little yellow neckerchief trails the movement and settles at rest.
+  c.translate(lean,shoulder+2);
+  const breeze=Math.max(walk,air);
+  const tail=16+breeze*30, flutter=3*Math.sin(11*t)*breeze;
+  const fall=19-breeze*23+flutter;
+  c.beginPath(); c.moveTo(1,0);
+  c.bezierCurveTo(14,-3,tail-12,fall-6,tail,fall-6);
+  c.lineTo(tail-3,fall); c.lineTo(tail+1,fall+5);
+  c.bezierCurveTo(tail-10,fall+7,12,7,1,6);
+  c.closePath(); c.fillStyle=yellow; c.fill(); c.lineWidth=2; c.strokeStyle=ink; c.stroke();
+  pill(-11,-2,22,9,ink); pill(-9,0,18,5,yellow);
+  c.restore();
+  c.save();
+  c.translate(lean,head);
+  c.rotate(glance*.32-.14*sip+dance*.16-.14*air-.16*reach+.075*Math.cos(beat)*walk-.19*pulse((t-.55)/.81));
+  c.scale(1+bend*.005,1-bend*.006);
+  if (inside>305 && inside<493 && walk>0) pill(-34,-18,68,36,"#fff");
+  pill(-32,-16,64,32,ink);
+  const look=gaze && sit===1 && !reduced.matches && !paused;
+  const dx=look ? 3*Math.tanh((gaze[0]-x)/145) : 1.8*Math.sin(5*t)*grip-2*walk;
+  const dy=look ? 2*Math.tanh((gaze[1]+window.scrollY-y-head*unit)/135) : 1.4*pulse((t-1.97)/.56);
+  const blink=Math.max(pulse((t%3.68-.85)/.23),pulse((t-touchdown)/.22),at(sip,.62,.86));
+  for (const side of [-1,1]) {
+    const wink=side===1 && act==="leaf" ? response : 0;
+    eye(side,1-Math.max(blink,wink),mix(dx,3,wave),dy-2*glance);
+  }
+  c.restore();
+  if (pickup>0) cup(cupX,cupY,sip,t);
+  if ((walk>.1 && inside>393) || act==="music") {
+    const clock=act==="music" ? age : t-departure;
+    whistle(Math.floor(clock*3));
+    for (let i=0;i<2;i++) {
+      const u=(clock*1.45+i*.5)%1;
+      c.globalAlpha=pulse(u);
+      text(i?"♫":"♪",-44-u*32,head-4-30*u,20);
     }
     c.globalAlpha=1;
+  } else if (act) {
+    c.globalAlpha=response;
+    text(({mail:"✉",tea:"♥",knock:"!",light:"!",sky:house.classList.contains("night")?"☾":"☀",leaf:"♥",coat:"?"})[act],-42,head-21,22);
+    c.globalAlpha=1;
+  }
+}
+
+function draw(t) {
+  const progress=clamp((t-departure)/(arrival-departure));
+  const ramp=.12;
+  const p=(progress<ramp ? progress**2/(2*ramp) : progress>1-ramp ?
+    1-ramp-(1-progress)**2/(2*ramp) : progress-ramp/2)/(1-ramp);
+  const offset=limit*p;
+  const walk=at(progress,0,ramp)*at(1-progress,0,ramp);
+  if (lastWorld!==offset) {
+    ground(offset);
+    house.style.transform="translateX("+(offset-limit)+"px)";
+    house.inert = p<1;
+    house.classList.toggle("in-transit",p<1);
+    lastWorld=offset;
+  }
+  c.setTransform(pixel,0,0,pixel,0,0);
+  if (lastPaint!==undefined && t>arrival+1 && atHome) {
+    c.clearRect(homeX,h-250*unit,500*unit,250*unit+12);
+  } else {
+    c.clearRect(0,0,w,h+12);
+  }
+  atHome=t>arrival+1;
+  c.lineCap=c.lineJoin="round";
+  const a=clamp((t-launch)/(touchdown-launch));
+  const air=4*a*(1-a);
+  const rise=117-48*at(t,.06,.59)+7*at(t,.81,1.06)-76*at(t,1.06,1.7);
+  const x=mix(perch,land,a)+(seat-land)*p-(mobile.matches ? -8 : 81)*unit*air;
+  const y=mix(ledge+unit*rise,h,a*a)-air*unit*61;
+  const inside=(x-homeX+limit-offset)/unit;
+  const open=at(451-inside,0,66)-at(319-inside,0,68);
+  const knock=reaction==="knock" && !paused && !reduced.matches ? pulse((elapsed-reacted)/1.25) : 0;
+  $("door").style.transform="scaleX("+(1-.91*open-.61*knock)+")";
+  $("coat").style.transform="rotate("+(Math.sin(t*17)*6*pulse((496-inside)/111))+"deg)";
+
+  if (offset>0) {
+    c.save(); c.translate(homeX+offset-limit,h); c.scale(unit,unit);
+    if (t<=arrival+1.3) cup(163,-51,0,t);
+    for (let i=0;i<3;i++) {
+      const v=(t*.46+i/3)%1;
+      c.globalAlpha=.43*pulse(v);
+      c.lineWidth=2; c.strokeStyle=ink;
+      const lift=23*v;
+      c.beginPath(); c.roundRect(88-29*v+6*Math.sin(v*6),-211-lift,10+v*16,4+v*4,5); c.stroke();
+    }
+    c.restore();
+  }
+  if (t>=launch) {
+    c.save(); c.translate(x,h-1); c.scale(unit,unit);
+    c.globalAlpha=.17*a;
+    c.fillStyle=ink; c.beginPath(); c.ellipse(0,0,12+17*a+5*walk,3,0,0,2*pi); c.fill();
+    c.restore();
   }
   c.save();
-  if (t<2.1) {
-    c.beginPath();c.rect(0,0,w,ledge+1);c.clip();
+  if (t<launch) {
+    c.beginPath(); c.rect(0,0,w,ledge+1); c.clip();
   }
-  c.translate(x,y);c.scale(unit,unit);
-  const walk = smooth(progress*7)*smooth((1-progress)*7);
-  const roll=smooth((a-.08)/.78);
-  if(a>0 && a<1){
-    c.translate(0,-53);
-    c.rotate((land<perch?-1:1)*roll*2*Math.PI);
-    c.scale(1+.09*arc,1-.22*arc);
-    c.translate(0,53);
+  c.translate(x,y); c.scale(unit,unit);
+  if (air>0) {
+    c.translate(0,-52);
+    c.rotate(mobile.matches ? .2*air : -2*pi*at(a,.065,.87));
+    c.scale(1+.08*air,1-.2*air);
+    c.translate(0,52);
   }
-  person(t,now,travel*p/unit*Math.PI/44,walk,arc,sit,climb);
+  person(t,x,y,rise,air,travel*p,walk,inside);
   c.restore();
-  if (t<1.7) for(const side of [-1,1])pill(perch+side*23*unit-5*unit,ledge-3*unit,10*unit,8*unit,ink);
-  if(t>=3.52 && t<4.11){
-    const v=(t-3.52)/.59;
-    c.save();c.translate(land,h);c.scale(unit,unit);c.globalAlpha=1-v;
-    for(const side of [-1,1])for(let i=0;i<6;i++){
-      const dx=side*(11+Math.sqrt(v)*(25+i*11)), dy=-5-(14+i%3*13)*Math.sin(v*Math.PI);
+  if (t<1.73) {
+    for (const side of [-1,1]) {
+      const lift=at(t,side<0?0:.1,side<0?.16:.27)*(1-at(t,1.47,1.73));
+      pill(perch+(side*24-5)*unit,ledge-4*unit*lift,10*unit,9*unit*lift,ink);
+    }
+  }
+  if (t>=touchdown && t<touchdown+.5) {
+    const v=(t-touchdown)/.5;
+    c.save(); c.translate(land,h); c.scale(unit,unit); c.globalAlpha=1-v;
+    for (const side of [-1,1]) for (let i=0;i<4;i++) {
+      const dx=side*(14+Math.sqrt(v)*(26+i*12)), dy=-5-(16+i%3*13)*pulse(v);
       const r=(1-v)*(4+i%3);
       pill(dx-r,dy-r,2*r,2*r,i%2?ink:yellow);
     }
     c.restore();
   }
-  frame=requestAnimationFrame(paint);
 }
-function replay() { start=performance.now();reaction="";lastNote=-1; }
-$("replay").onclick=()=>{replay();stage.scrollIntoView({block:"start",behavior:"instant"});};
-replay();
+
+function requestPaint() {
+  if (visible && !document.hidden && !frame) frame=requestAnimationFrame(paint);
+}
+function paint(ms) {
+  frame=undefined;
+  if (!visible || document.hidden) return;
+  if (!paused && !reduced.matches && lastTime!==undefined) elapsed+=(ms-lastTime)/1000;
+  lastTime=ms;
+  if (!paused && !reduced.matches) requestPaint();
+  const time=reduced.matches ? arrival+2.1 : elapsed;
+  if (lastPaint!==undefined && time>arrival+3 && ms-lastPaint<33) return;
+  draw(time);
+  lastPaint=ms;
+}
+function resumeVisible() {
+  lastTime=undefined;
+  requestPaint();
+}
+function pause(value) {
+  paused=value;
+  $("pause").textContent=paused?"Resume":"Pause";
+  resumeVisible();
+}
+$("pause").onclick=()=>pause(!paused);
+$("replay").onclick=()=>{
+  elapsed=0; reaction=""; lastNote=-1;
+  house.classList.remove("night","bright");
+  pause(false);
+  window.scrollTo({top:Math.max(0,h+12-innerHeight),behavior:"instant"});
+};
+reduced.addEventListener("change",()=>{
+  reaction="";
+  lastPaint=undefined;
+  pause(false);
+});
+document.addEventListener("visibilitychange",resumeVisible);
 new IntersectionObserver(([entry])=>{
-  cancelAnimationFrame(frame);
-  if(entry.isIntersecting)frame=requestAnimationFrame(paint);
+  visible=entry.isIntersecting;
+  resumeVisible();
 }).observe(stage);
+const observer=new ResizeObserver(measure);
+observer.observe(stage);
+observer.observe(form);
+measure();
