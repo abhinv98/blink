@@ -292,6 +292,8 @@ async function coldWarm(p: Provider, model: string) {
 }
 
 // ---------- run ----------
+// The tree is read before and after: a file changed during the run makes the result unreproducible, and says so.
+const treeAtStart = { commit: sh("git", ["rev-parse", "HEAD"]), status: sh("git", ["status", "--porcelain", "--untracked-files=no"]) ?? "?" };
 const subs = await subjects();
 const pick = (list: Scenario[]) => list.filter((s) => (!only || only.includes(s.id)) && (!category || s.category === category));
 const work = suites.map((name) => ({ name, scenarios: pick(SUITES[name]) })).filter((x) => x.scenarios.length);
@@ -370,11 +372,13 @@ const summary = subs.flatMap((sub) => work.map(({ name }) => {
 }));
 
 // ---------- provenance ----------
-const dirty = sh("git", ["status", "--porcelain", "--untracked-files=no"]) ?? "?";
+const statusAtEnd = sh("git", ["status", "--porcelain", "--untracked-files=no"]) ?? "?";
+const changedDuringRun = statusAtEnd !== treeAtStart.status || sh("git", ["rev-parse", "HEAD"]) !== treeAtStart.commit;
+const dirty = [treeAtStart.status, statusAtEnd].filter(Boolean).join("\n");
 const ollamaVersion = (await getJ<{ version: string }>("/api/version"))?.version;
 const env = {
   benchmarkVersion: BENCHMARK_VERSION, date: startedAt.toISOString(), command: `node bench/providers.ts ${args.join(" ")}`.trim(),
-  commit: sh("git", ["rev-parse", "HEAD"]), branch: sh("git", ["rev-parse", "--abbrev-ref", "HEAD"]), dirty: dirty !== "", dirtyFiles: dirty ? dirty.split("\n").map((l) => l.trim()) : [],
+  commit: treeAtStart.commit, branch: sh("git", ["rev-parse", "--abbrev-ref", "HEAD"]), dirty: dirty !== "", dirtyFiles: dirty ? [...new Set(dirty.split("\n").map((l) => l.trim()))] : [], changedDuringRun,
   files: Object.fromEntries(["bench/scenarios.ts", "bench/extra-scenarios.ts", "bench/desktop.ts", "bench/providers.ts"].map((f) => [f, sha(f)])),
   node: process.versions.node, macOS: sh("sw_vers", ["-productVersion"]), machine: `${sh("sysctl", ["-n", "machdep.cpu.brand_string"]) ?? cpus()[0]?.model ?? "?"}, ${Math.round(totalmem() / 2 ** 30)} GB`,
   ollama: ollamaVersion, runs, suites: work.map((x) => `${x.name} (${x.scenarios.length})`),
@@ -385,7 +389,7 @@ const env = {
 // ---------- report ----------
 const f = (x: number | null | undefined, unit = "") => (x === null || x === undefined ? "–" : `${x}${unit}`);
 const md: string[] = [`# Provider benchmark v${env.benchmarkVersion} · ${env.date.slice(0, 16).replace("T", " ")} UTC`, "",
-  `Commit ${env.commit?.slice(0, 7)}${env.dirty ? " (uncommitted changes: results are not reproducible from the commit alone)" : ""} · ${env.machine} · macOS ${env.macOS} · Node ${env.node}${env.ollama ? ` · Ollama ${env.ollama}` : ""}`,
+  `Commit ${env.commit?.slice(0, 7)}${env.dirty ? " (uncommitted changes: results are not reproducible from the commit alone)" : ""}${env.changedDuringRun ? " (files changed during the run)" : ""} · ${env.machine} · macOS ${env.macOS} · Node ${env.node}${env.ollama ? ` · Ollama ${env.ollama}` : ""}`,
   `${runs} run${runs > 1 ? "s" : ""} of ${env.suites.join(", ")} on a simulated desktop. Command: \`${env.command}\``, "",
   "No-op rows show what passes when nothing happens (only \"already satisfied\" tasks should). Mock rows replay scripted tool calls: they test Blink's routing, validation and safety plumbing, not a model. Live rows are real inference.", ""];
 for (const name of work.map((x) => x.name)) {
