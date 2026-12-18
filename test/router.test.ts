@@ -148,3 +148,30 @@ test("circuit breaker: two transport failures pause a provider for 30 s; config 
   setClock(() => Date.now());
   resetHealth();
 });
+
+test("what counts as local: loopback only; a custom server only when you say so; Ollama cloud models never", async () => {
+  const { isLocalProvider, isLocalTarget, isLoopback } = await import("../src/providers/registry.ts");
+  const saved = { url: process.env.BLINK_CUSTOM_URL, local: process.env.BLINK_CUSTOM_LOCAL, ollama: process.env.BLINK_OLLAMA_URL };
+  try {
+    assert.equal(isLoopback("http://127.0.0.1:8000/v1"), true);
+    assert.equal(isLoopback("http://[::1]:8000"), true);
+    assert.equal(isLoopback("http://192.168.1.20:11434"), false, "a LAN server is not this Mac");
+    process.env.BLINK_CUSTOM_URL = "http://127.0.0.1:8000/v1";
+    delete process.env.BLINK_CUSTOM_LOCAL;
+    assert.equal(isLocalProvider("custom"), false, "a loopback proxy may forward to a cloud model");
+    process.env.BLINK_CUSTOM_LOCAL = "1";
+    assert.equal(isLocalProvider("custom"), true);
+    process.env.BLINK_CUSTOM_URL = "https://api.example.com/v1";
+    assert.equal(isLocalProvider("custom"), false, "the flag never makes a remote server local");
+    process.env.BLINK_OLLAMA_URL = "http://127.0.0.1:11434";
+    assert.equal(isLocalTarget("ollama", "qwen3:1.7b"), true);
+    assert.equal(isLocalTarget("ollama", "gpt-oss:120b-cloud"), false);
+    assert.equal(isLocalTarget("ollama", "gemma4:cloud"), false);
+    process.env.BLINK_OLLAMA_URL = "http://10.0.0.5:11434";
+    assert.equal(isLocalProvider("ollama"), false, "Ollama on another machine is not local");
+  } finally {
+    for (const [k, v] of [["BLINK_CUSTOM_URL", saved.url], ["BLINK_CUSTOM_LOCAL", saved.local], ["BLINK_OLLAMA_URL", saved.ollama]] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});
