@@ -8,7 +8,7 @@ import path from "node:path";
 import { BLINK_HOME, ROOT } from "../src/config.ts";
 
 const runs = path.join(BLINK_HOME, "voicelab");
-const dir = process.argv[2] ?? readdirSync(runs).sort().reverse().map((d) => path.join(runs, d)).find((d) => existsSync(path.join(d, "results.jsonl")) && readFileSync(path.join(d, "results.jsonl"), "utf8").includes('"prompt"'));
+const dir = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? readdirSync(runs).sort().reverse().map((d) => path.join(runs, d)).find((d) => existsSync(path.join(d, "results.jsonl")) && readFileSync(path.join(d, "results.jsonl"), "utf8").includes('"prompt"'));
 if (!dir) { console.log("No voice test with guided prompts found. Run npm run voice-test first."); process.exit(1); }
 type Row = { prompt?: string; file: string; results: Record<string, { text: string; ms: number; accuracy?: number }> };
 const rows: Row[] = readFileSync(path.join(dir, "results.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r: Row) => r.prompt);
