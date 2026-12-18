@@ -107,6 +107,8 @@ export function correct(raw: string): { text: string; from?: string } {
 // The words to act on: the live recogniser's (corrected), or the second opinion's when the live ones aren't a command
 // and the second opinion's are. secondOpinion is called only then, so it costs time only for those commands.
 export async function choose(live: string, secondOpinion?: () => Promise<string>): Promise<{ text: string; intent: string; used: "live" | "second"; corrected?: string }> {
+  // No words from the live recogniser: a breath, a cough, a sound. whisper would make words up, so it isn't asked.
+  if (!clean(live)) return { text: "", intent: "nothing", used: "live" };
   const a = correct(live), ia = intentOf(a.text);
   if (understood(ia) || !secondOpinion) return { text: a.text, intent: ia, used: "live", corrected: a.from };
   const b = correct(await secondOpinion().catch(() => "")), ib = intentOf(b.text);

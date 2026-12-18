@@ -109,6 +109,9 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   if (e.event === "speech_start" && advance) { clearTimeout(advance); advance = undefined; }
   if (e.event !== "utterance") return;
   const p = current !== undefined ? PROMPTS[current] : undefined;
+  // A sound with no words (a breath, a cough): not an utterance, and the prompt stays.
+  const anyWords = Object.values(e.results as Record<string, { text: string }>).some((r) => /[a-z0-9]/i.test(r.text));
+  if (!anyWords) { process.stdout.write(`\x1b[2m   (a sound with no words, ignored)\x1b[0m\n`); return; }
   if (current !== undefined) perPrompt.set(current, (perPrompt.get(current) ?? 0) + 1);
   const results: Row["results"] = {};
   for (const [id, r] of Object.entries(e.results as Record<string, { text: string; ms: number }>)) results[`apple ${id}`] = { text: r.text, ms: r.ms, wouldDo: wouldDo(r.text) };
