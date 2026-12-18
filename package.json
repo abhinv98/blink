@@ -5,7 +5,7 @@
   "description": "Voice-driven, lightning-fast Mac control for AI agents",
   "type": "module",
   "engines": {
-    "node": ">=23.6"
+    "node": ">=24.2"
   },
   "scripts": {
     "setup": "node src/setup.ts",

@@ -43,7 +43,7 @@ Against Skydive, action by action from Theo's live demo: Blink was 5 to 30 times
 
 ## Install
 
-You need macOS 14 or newer, [Node 23.6+](https://nodejs.org) and Apple's command line tools (`xcode-select --install`). For commands that need a model, add one of: [Ollama](https://ollama.com/download) with a small model (free, local), an API key from a provider you like, or the ChatGPT or Claude app. Without any of them, the instant commands still work. For "any language" speech you also need [Homebrew](https://brew.sh); setup installs whisper.cpp with it.
+You need macOS 14 or newer, [Node 24.2+](https://nodejs.org) and Apple's command line tools (`xcode-select --install`). For commands that need a model, add one of: [Ollama](https://ollama.com/download) with a small model (free, local), an API key from a provider you like, or the ChatGPT or Claude app. Without any of them, the instant commands still work. For "any language" speech you also need [Homebrew](https://brew.sh); setup installs whisper.cpp with it.
 
 ```sh
 git clone https://github.com/abhinv98/blink && cd blink
