@@ -8,6 +8,7 @@ import { GAVE_UP } from "./intelligence.ts";
 import { targetKey, type Candidate, type Decision, type Tier } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
 import type { Task } from "./task.ts";
+import { outcome as outcomeOf, type Outcome } from "./verify.ts";
 
 export type AttemptInfo = { provider: string; model: string; tier: string; ok: boolean; why?: string };
 export type ModelRun = {
@@ -75,4 +76,15 @@ export async function runModelTask(o: {
     }
   }
   return { stats: s, first: s === first ? undefined : first, engine: eng, candidate: cand, decision, attempts };
+}
+
+// A model request's outcome: from its actions, and never "completed" from the model's word alone. Its actions are
+// unverified unless a check ran; an answer to a question with no action counts as completed if the model answered.
+export function modelOutcome(s: TurnStats, t: Task): Outcome {
+  if (t.cancelled || s.cancelled) return "cancelled";
+  if (t.uncertain) return "unknown";
+  if (s.blocked) return t.actions.some((a) => a.status === "dispatched" || a.status === "verified_success") ? "partial" : "blocked";
+  if (!s.ok) return t.actions.some((a) => a.status === "dispatched") ? "partial" : "failed";
+  if (!t.actions.length) return "completed"; // an answer, with nothing to do on screen
+  return outcomeOf(t.actions.map((a) => ({ ok: a.status !== "verified_failed", check: a.verification === "verified" ? "verified" : a.verification === "failed" ? "failed" : "unverified" })));
 }

@@ -13,13 +13,13 @@ import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { type Trace, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom, safeToRetry, type TurnStats } from "./agent.ts";
 import { Brains, loadIntelligence, tierFor, GAVE_UP } from "./intelligence.ts";
 import { executePlan, handOff } from "./fastrun.ts";
-import { runModelTask } from "./orchestrate.ts";
+import { runModelTask, modelOutcome } from "./orchestrate.ts";
 import { installLocalOnlyGuard } from "./netguard.ts";
 import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
 import { PROVIDERS } from "./providers/registry.ts";
 import { redact } from "./providers/types.ts";
-import { OUTCOME_TEXT, outcome as outcomeOf, type Outcome } from "./verify.ts";
+import { OUTCOME_TEXT, check, type Outcome } from "./verify.ts";
 import type { ProviderId } from "./providers/types.ts";
 const PROVIDER_LABEL = (p: ProviderId) => PROVIDERS[p]?.label ?? p;
 import { Focus } from "./focus.ts";
@@ -270,12 +270,14 @@ async function run(h: Heard, task: Task) {
     await new Promise((r) => setTimeout(r, 700)); // new windows appear
     const at = performance.now();
     const r = DRY ? { id: 0, ok: true, ms: 0 } : await native.call("tile", { apps });
-    steps.push({ action: "tile", target: apps.join(" | "), at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok, error: r.error });
+    // The frames each window ended up with: verified, failed, or unverified when they can't be read (no Accessibility).
+    const c = r.ok && !DRY ? await check(native, "tile", { apps }, r, {}) : undefined;
+    steps.push({ action: "tile", target: apps.join(" | "), at: Math.round(at - p0), ms: Math.round(performance.now() - at), ok: r.ok && c !== "failed", error: c === "failed" ? "the windows didn't land side by side" : r.error });
     const ok = steps.every((s) => s.ok);
-    const msg = ok ? `${label} are side by side.` : `Couldn't put them side by side: ${r.error ?? steps.find((s) => !s.ok)?.error}`;
+    const msg = !ok ? `Couldn't put them side by side: ${steps.find((s) => !s.ok)?.error ?? r.error}` : c === "verified" ? `${label} are side by side.` : `${label} should be side by side (Blink couldn't check the windows).`;
     native.hud(msg, ok ? "done" : "error");
     const after = Date.now() - stopped - waited;
-    writeAudit({ ...base, path: "fast", ok, result: msg, steps, waitedForYouMs: Math.round(waited), t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0 - waited), afterStoppedMs: Math.round(after) } });
+    writeAudit({ ...base, path: "fast", ok, result: msg, steps, outcome: !ok ? (steps.some((x) => x.ok) ? "partial" : "failed") : c === "verified" ? "completed" : "unverified", waitedForYouMs: Math.round(waited), t: { routeMs: 0, actionsDoneMs: Math.round(performance.now() - p0 - waited), afterStoppedMs: Math.round(after) } });
     console.log(`⚡ ${msg}  ${dim(`${Math.round(performance.now() - p0 - waited)}ms (not counting ${sec(waited)} waiting for you)`)}`);
     return;
   }
@@ -387,17 +389,6 @@ async function run(h: Heard, task: Task) {
 function taskRecord(t: Task) {
   return { id: t.id, attempts: t.attempts.map((a) => ({ id: a.id, provider: a.provider, model: a.model, tier: a.tier })), startedLocal: t.startedLocal, declined: t.declined || undefined,
     cancelled: t.cancelled || undefined, actions: t.actions.map((a) => ({ id: a.id, action: a.action, target: a.target.slice(0, 60), status: a.status, approval: a.approval, verification: a.verification })) };
-}
-
-// A model request's outcome: from its actions, and never "completed" from the model's word alone. Its actions are
-// unverified unless a check ran; an answer to a question with no action counts as completed if the model answered.
-function modelOutcome(s: TurnStats, t: Task): Outcome {
-  if (t.cancelled || s.cancelled) return "cancelled";
-  if (t.uncertain) return "unknown";
-  if (s.blocked) return t.actions.some((a) => a.status === "dispatched" || a.status === "verified_success") ? "partial" : "blocked";
-  if (!s.ok) return t.actions.some((a) => a.status === "dispatched") ? "partial" : "failed";
-  if (!t.actions.length) return "completed"; // an answer, with nothing to do on screen
-  return outcomeOf(t.actions.map((a) => ({ ok: a.status !== "verified_failed", check: a.verification === "verified" ? "verified" : a.verification === "failed" ? "failed" : "unverified" })));
 }
 
 // Two attempts at one request, as one audit row: every step and model call kept, costs added (unknown stays unknown).
