@@ -1,0 +1,101 @@
+// Small local models are better at translating a sentence into one of a few known actions than at running a whole
+// tool loop. Intent mode asks the model for a constrained JSON list of steps (Ollama structured outputs: the reply
+// can only be valid JSON in this schema), checks every step against the user's own words, and only then lets Blink's
+// native executor run it, through the same policy and native checks as the fast path.
+// A step that isn't grounded in the user's words is rejected, never guessed at.
+import type { Plan, Step } from "./fastpath.ts";
+import { siteUrl } from "./fastpath.ts";
+import type { ChatResult, Provider } from "./providers/types.ts";
+
+export const INTENT_ACTIONS = ["open_app", "open_url", "web_search", "switch_tab", "new_tab", "close_tab", "go_back", "go_forward", "reload", "zoom_in", "zoom_out",
+  "scroll_down", "scroll_up", "find_on_page", "press_link", "type_text", "quit_app", "volume_up", "volume_down", "mute", "answer_question", "unsupported"] as const;
+export type IntentAction = (typeof INTENT_ACTIONS)[number];
+export type IntentStep = { action: IntentAction; value: string };
+
+export const INTENT_SCHEMA = {
+  type: "object", required: ["steps"],
+  properties: { steps: { type: "array", minItems: 1, maxItems: 4, items: { type: "object", required: ["action", "value"],
+    properties: { action: { type: "string", enum: [...INTENT_ACTIONS] }, value: { type: "string" } } } } },
+};
+
+export const INTENT_PROMPT = `You turn a spoken command for a Mac into a short list of steps. Reply with JSON only.
+Actions: open_app (value: the app's name), open_url (value: a web address), web_search (value: what to search for), switch_tab (value: words in the tab's title), new_tab, close_tab, go_back, go_forward, reload, zoom_in, zoom_out, scroll_down, scroll_up, find_on_page (value: the words), press_link (value: the words on the link or button), type_text (value: the exact text), quit_app (value: the app's name), volume_up, volume_down, mute, answer_question (the user asks something about the screen), unsupported (nothing here fits).
+Use as few steps as the command needs, in the order said. Leave value empty when an action needs none.
+Examples:
+"could you get spotify running" -> {"steps":[{"action":"open_app","value":"Spotify"}]}
+"look up cheap flights to lisbon" -> {"steps":[{"action":"web_search","value":"cheap flights to lisbon"}]}
+"what does this page say about refunds" -> {"steps":[{"action":"answer_question","value":""}]}`;
+
+const STOP = new Set(["the", "a", "an", "my", "to", "for", "of", "on", "in", "and", "please", "app", "application", "page", "site", "website", "tab", "me", "up"]);
+const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}.\s]/gu, " ").split(/\s+/).filter((w) => w && !STOP.has(w));
+// Every word the model put in a value must be one the user said (a model may not add a target of its own).
+const grounded = (value: string, said: string) => { const w = words(value), c = new Set(words(said).flatMap((x) => [x, x.replace(/\.$/, ""), x.split(".")[0]])); return w.length > 0 && w.every((x) => c.has(x) || c.has(x.split(".")[0])); };
+// Actions with no value need a word that says so.
+const CUE: Partial<Record<IntentAction, RegExp>> = {
+  new_tab: /\btabs?\b/, close_tab: /\btabs?\b/, go_back: /\bback\b|\bprevious\b/, go_forward: /\bforward\b|\bnext page\b/, reload: /\breload|refresh\b/,
+  zoom_in: /\bzoom|bigger|larger\b/, zoom_out: /\bzoom|smaller\b/, scroll_down: /\bscroll|down\b/, scroll_up: /\bscroll|up\b/,
+  volume_up: /\bvolume|sound|louder|audio\b/, volume_down: /\bvolume|sound|quieter|softer|audio\b/, mute: /\bmute|silence\b/,
+};
+const KEY: Partial<Record<IntentAction, string>> = { new_tab: "cmd+t", close_tab: "cmd+w", go_back: "cmd+[", go_forward: "cmd+]", reload: "cmd+r", zoom_in: "cmd+=", zoom_out: "cmd+-", scroll_down: "pagedown", scroll_up: "pageup" };
+// Clauses in the command ("open notes and type buy milk" has two): a model that returns more steps than that has
+// invented some.
+const clauses = (said: string) => said.split(/\s*(?:,|\band then\b|\bthen\b|\band\b)\s*/i).filter((x) => x.trim()).length;
+
+export type Grounding = { ok: true; plan: Plan } | { ok: false; reason: string; handOff: boolean };
+
+export function ground(said: string, steps: IntentStep[]): Grounding {
+  if (!steps.length) return { ok: false, reason: "no steps", handOff: true };
+  if (steps.some((s) => s.action === "answer_question" || s.action === "unsupported")) return { ok: false, reason: "needs the full model loop", handOff: true };
+  if (steps.length > clauses(said)) return { ok: false, reason: `${steps.length} steps for a ${clauses(said)}-part command`, handOff: true };
+  const s0 = said.toLowerCase();
+  const out: Step[] = [];
+  for (const st of steps) {
+    const v = st.value.trim();
+    const cue = CUE[st.action];
+    if (cue && !cue.test(s0)) return { ok: false, reason: `${st.action} isn't what was said`, handOff: true };
+    switch (st.action) {
+      case "open_app": case "quit_app": {
+        if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        const url = st.action === "open_app" ? siteUrl(v) : null; // "watch youtube" means the site, not an app
+        out.push(url ? { cmd: "open_url", args: { url } } : { cmd: st.action, args: { name: v } });
+        break;
+      }
+      case "open_url": {
+        const host = v.replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
+        if (!host.includes(".") || !grounded(host.replace(/^www\./, "").split(".")[0], said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        out.push({ cmd: "open_url", args: { url: /^https?:\/\//i.test(v) ? v : `https://${v}` } });
+        break;
+      }
+      case "web_search":
+        if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        out.push({ cmd: "open_url", args: { url: `https://www.google.com/search?q=${encodeURIComponent(v)}` } });
+        break;
+      case "switch_tab": case "find_on_page": case "press_link":
+        if (!grounded(v, said)) return { ok: false, reason: `"${v}" wasn't said`, handOff: true };
+        out.push(st.action === "switch_tab" ? { cmd: "switch_tab", args: { query: v } } : st.action === "find_on_page" ? { cmd: "find_text", args: { query: v, highlight: true } } : { cmd: "press_text", args: { query: v } });
+        break;
+      case "type_text":
+        // Only text the user dictated, word for word.
+        if (!v || !s0.includes(v.toLowerCase())) return { ok: false, reason: "typed text must be the user's own words", handOff: true };
+        out.push({ cmd: "type", args: { text: v } });
+        break;
+      case "volume_up": case "volume_down": out.push({ cmd: "volume", args: { change: st.action === "volume_up" ? 10 : -10 } }); break;
+      case "mute": out.push({ cmd: "volume", args: { mute: true } }); break;
+      default: out.push({ cmd: "key", args: { combo: KEY[st.action]! } });
+    }
+  }
+  return { ok: true, plan: { label: steps.map((x) => x.action.replace(/_/g, " ") + (x.value ? ` ${x.value}` : "")).join(", "), steps: out } };
+}
+
+export type Extracted = { steps?: IntentStep[]; error?: string; result?: ChatResult };
+export async function extractIntent(p: Provider, model: string, said: string, signal?: AbortSignal): Promise<Extracted> {
+  try {
+    const result = await p.chat({ model, signal, temperature: 0, maxTokens: 200, timeoutMs: 20000, format: INTENT_SCHEMA, requireLocal: true,
+      messages: [{ role: "system", content: INTENT_PROMPT }, { role: "user", content: said }] });
+    const parsed = JSON.parse(result.text) as { steps?: { action?: string; value?: unknown }[] };
+    const steps = (parsed.steps ?? []).filter((s) => INTENT_ACTIONS.includes(s.action as IntentAction)).map((s) => ({ action: s.action as IntentAction, value: String(s.value ?? "") }));
+    return steps.length ? { steps, result } : { error: "no usable steps", result };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}

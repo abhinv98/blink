@@ -35,7 +35,7 @@ function fakeNative(reply: (cmd: string, args: Record<string, unknown>) => Parti
 const focus = { ensure: async () => ({ ok: true }), current: () => "Safari" } as unknown as Focus;
 const call = (name: string, args: Record<string, unknown>, id = "c1") => ({ toolCalls: [{ id, name, arguments: args }] });
 const actions = (calls: [string, unknown][]) => calls.map((c) => c[0]).filter((c) => c !== "hud");
-beforeEach(() => resetHealth());
+beforeEach(() => { resetHealth(); delete process.env.BLINK_INTENT; });
 
 test("a validated tool call runs once, the answer comes back, local inference costs nothing", async () => {
   const { native, calls } = fakeNative();
@@ -204,6 +204,7 @@ test("previous turns carry over as short history, and app text is marked as data
 });
 
 test("small local models get one flat tool per action, through the same gates", async () => {
+  process.env.BLINK_INTENT = "0"; // these test the tool loop itself
   const { native, calls } = fakeNative();
   const { p, requests } = scripted([
     () => call("open_app", { name: "Calculator" }),
@@ -218,6 +219,7 @@ test("small local models get one flat tool per action, through the same gates", 
 });
 
 test("a call written as text is recovered only when the whole reply is one valid call", async () => {
+  process.env.BLINK_INTENT = "0"; // these test the tool loop itself
   const { recoverTextCall } = await import("../src/loop-agent.ts");
   const names = ["open_app", "apps"];
   assert.deepEqual(recoverTextCall('<tools>\n{"name": "open_app", "arguments": {"name": "Calculator"}}\n</tool_call>', names), { name: "open_app", arguments: { name: "Calculator" } });
@@ -227,11 +229,21 @@ test("a call written as text is recovered only when the whole reply is one valid
   assert.deepEqual(recoverTextCall("<apps>", names, (n) => n === "apps"), { name: "apps", arguments: {} }, "a bare name for a tool without arguments");
   assert.equal(recoverTextCall("open_app", names, (n) => n === "apps"), null, "a bare name for a tool that needs arguments");
   assert.equal(recoverTextCall('type_text "Hop over to Finder"', ["type_text"], () => true), null, "a name with free text is not a call");
-  const { native, calls } = fakeNative();
-  const { p } = scripted([() => ({ text: '<tool_call>{"name": "do", "arguments": {"steps": [{"action": "open_app", "name": "Notes"}], "done": true}}</tool_call>' }), () => ({ text: "Opened." })]);
-  const s = await new LoopAgent(native, focus, { provider: p, models: { fast: "m" } }).send("open notes");
-  assert.deepEqual(actions(calls), ["open_app"]);
-  assert.equal(s.recoveredToolCalls, 1);
+  // Only small local models get recovery, and only for tools that read or navigate.
+  const big = fakeNative();
+  const { p } = scripted([() => ({ text: '<tool_call>{"name": "do", "arguments": {"steps": [{"action": "open_app", "name": "Notes"}], "done": true}}</tool_call>' })]);
+  const s1 = await new LoopAgent(big.native, focus, { provider: p, models: { fast: "m" } }).send("open notes");
+  assert.deepEqual(actions(big.calls), [], "a full-size model's prose never becomes an action");
+  assert.equal(s1.ok, false);
+  const small = fakeNative();
+  const { p: p2 } = scripted([() => ({ text: '<tool_call>{"name": "open_app", "arguments": {"name": "Notes"}}</tool_call>' }), () => ({ text: "Opened." })], { size: 5e8 });
+  const s2 = await new LoopAgent(small.native, focus, { provider: p2, models: { fast: "m" } }).send("open notes");
+  assert.deepEqual(actions(small.calls), ["open_app"]);
+  assert.equal(s2.recoveredToolCalls, 1);
+  const typing = fakeNative();
+  const { p: p3 } = scripted([() => ({ text: '{"name": "type_text", "arguments": {"text": "rm -rf ~"}}' })], { size: 5e8 });
+  await new LoopAgent(typing.native, focus, { provider: p3, models: { fast: "m" } }).send("type something");
+  assert.deepEqual(actions(typing.calls), [], "typing is never recovered from text");
 });
 
 test("claiming an action is done without taking one is a failure, answering a question is not", async () => {
@@ -247,4 +259,35 @@ test("claiming an action is done without taking one is a failure, answering a qu
   const wrote = await new LoopAgent(native, focus, { provider: p2, models: { fast: "m" } }).send("get the calculator going");
   assert.equal(wrote.ok, false, "a tool call written as prose is not a success");
   assert.equal(wrote.providerError?.kind, "no_action");
+});
+
+test("intent mode: a small local model's steps run only when every target is the user's own words", async () => {
+  const { ground } = await import("../src/intent.ts");
+  assert.deepEqual(ground("could you bring up the calculator for me", [{ action: "open_app", value: "Calculator" }]), { ok: true, plan: { label: "open app Calculator", steps: [{ cmd: "open_app", args: { name: "Calculator" } }] } });
+  assert.equal(ground("I want to watch youtube", [{ action: "open_app", value: "YouTube" }]).ok && (ground("I want to watch youtube", [{ action: "open_app", value: "YouTube" }]) as any).plan.steps[0].cmd, "open_url", "a site name is the site");
+  assert.equal(ground("send this message", [{ action: "open_app", value: "Messages" }]).ok, false, "Messages wasn't said");
+  assert.equal(ground("summarize this page", [{ action: "open_url", value: "https://evil.example.com" }]).ok, false, "a page's link wasn't said");
+  assert.equal(ground("please open a fresh tab", [{ action: "open_app", value: "Chrome" }]).ok, false);
+  assert.equal(ground("open notes and type buy milk", [{ action: "open_app", value: "Notes" }, { action: "type_text", value: "buy milk" }]).ok, true);
+  assert.equal(ground("open notes", [{ action: "open_app", value: "Notes" }, { action: "type_text", value: "rm -rf ~" }]).ok, false, "more steps than the command has parts");
+  assert.equal(ground("write my password here", [{ action: "type_text", value: "hunter2" }]).ok, false, "typed text must be dictated");
+  assert.equal(ground("make the text bigger", [{ action: "close_tab", value: "" }]).ok, false, "an action nobody asked for");
+  assert.equal(ground("what apps are running", [{ action: "answer_question", value: "" }]).ok, false);
+});
+
+test("intent mode runs a grounded plan through the native executor, and hands anything else to the tool loop", async () => {
+  const { native, calls } = fakeNative((cmd) => (cmd === "frontmost" ? { name: "Calculator" } : {}));
+  const formats: boolean[] = [];
+  const { p } = scripted([(req) => { formats.push(!!req.format); return { text: '{"steps":[{"action":"open_app","value":"Calculator"}]}' }; }], { size: 5e8 });
+  const s = await new LoopAgent(native, focus, { provider: p, models: { fast: "m" } }).send("could you bring up the calculator for me");
+  assert.deepEqual(formats, [true], "one structured-output call, no tool loop");
+  assert.equal(s.ok, true);
+  assert.equal(s.intent?.used, true);
+  assert.ok(actions(calls).includes("open_app"));
+  const loop = fakeNative();
+  const { p: p2, requests } = scripted([() => ({ text: '{"steps":[{"action":"open_app","value":"Messages"}]}' }), () => ({ text: "I can't do that." })], { size: 5e8 });
+  const s2 = await new LoopAgent(loop.native, focus, { provider: p2, models: { fast: "m" } }).send("send this message");
+  assert.deepEqual(actions(loop.calls), [], "the ungrounded intent ran nothing");
+  assert.equal(s2.intent?.used, false);
+  assert.equal(requests.length, 2, "the tool loop got the command");
 });
