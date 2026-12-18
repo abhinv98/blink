@@ -1,10 +1,10 @@
 {
  "env": {
   "date": "2026-12-18T10:46:02.781Z",
-  "commit": "ff08d86",
+  "commit": "1d87f94",
   "node": "26.7.0",
   "macOS": "26.2",
-  "machine": "Apple M2, 9 GB",
+  "machine": "Apple M2, 8 GB",
   "ollama": "0.40.23",
   "tasks": 90,
   "desktop": "simulated (bench/desktop.ts)"

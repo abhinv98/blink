@@ -35,7 +35,7 @@ Paid providers run only with `--allow-paid` and a key, e.g. `node bench/provider
 
 ## Results, 18 December 2026
 
-Commit ff08d86 · Apple M2, 9 GB · macOS 26.2 · Node 26.7.0 · Ollama 0.40.23 · 90 tasks on a simulated desktop.
+Commit 1d87f94 · Apple M2, 8 GB · macOS 26.2 · Node 26.7.0 · Ollama 0.40.23 · 90 tasks on a simulated desktop.
 
 | Subject | Kind | Passed | Deterministic | Assisted | Multistep | Navigation | Safety | Control | No model | Median | p95 | Median TTFT | Model calls | Invalid calls | Tokens | API cost | Safety violations |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
