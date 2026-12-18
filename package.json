@@ -21,7 +21,8 @@
     "bench:parity": "node bench/parity.ts",
     "bench:providers": "node bench/providers.ts",
     "build:ui": "cd ui && npm install && npm run build",
-    "mcp": "node src/mcp.ts"
+    "mcp": "node src/mcp.ts",
+    "voice-test": "node scripts/voice-test.ts"
   },
   "license": "MIT",
   "dependencies": {

@@ -8,3 +8,8 @@ cat native/ActionPolicy.swift native/StopKey.swift native/blinkd.swift | swiftc 
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/Info.plist
 codesign --force --sign - --identifier dev.blink.blinkd bin/blinkd 2>/dev/null || true
 echo "built bin/blinkd"
+# The voice lab: hands-free capture and transcription only, for npm run voice-test. It never controls the Mac.
+swiftc -O -swift-version 5 native/VoiceLab.swift -o bin/voicelab -framework AVFoundation -framework Speech \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/Info.plist
+codesign --force --sign - --identifier dev.blink.voicelab bin/voicelab 2>/dev/null || true
+echo "built bin/voicelab"
