@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -57,6 +57,17 @@ test("the blink command runs and refuses bad settings", () => {
   assert.equal(JSON.parse(readFileSync(path.join(home, "config.json"), "utf8")).BLINK_INTELLIGENCE_MODE, "economy");
   assert.match(run("keys", "list"), /OpenAI/);
   assert.match(run("models", "openai", "--probe", "gpt-6-luna"), /--allow-paid/, "no paid request without consent");
+});
+
+test("run from another folder, blink ignores that folder's .env and writes nothing there", () => {
+  const elsewhere = mkdtempSync(path.join(tmpdir(), "blink-elsewhere-"));
+  writeFileSync(path.join(elsewhere, ".env"), "BLINK_INTELLIGENCE_MODE=performance\n");
+  const blink = path.join(import.meta.dirname, "..", "scripts", "blink.js");
+  const env: NodeJS.ProcessEnv = { ...process.env, BLINK_HOME: mkdtempSync(path.join(tmpdir(), "blink-home-")) };
+  delete env.BLINK_INTELLIGENCE_MODE;
+  const out = execFileSync(process.execPath, [blink, "config"], { encoding: "utf8", cwd: elsewhere, env });
+  assert.doesNotMatch(out, /BLINK_INTELLIGENCE_MODE\s+performance/, "another project's .env is not Blink's");
+  assert.deepEqual(readdirSync(elsewhere), [".env"], "no logs or files left in the folder it ran from");
 });
 
 function mkdirIfNeeded(dir: string) { execFileSync("mkdir", ["-p", dir]); }

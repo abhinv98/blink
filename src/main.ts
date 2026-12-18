@@ -25,7 +25,7 @@ const PROVIDER_LABEL = (p: ProviderId) => PROVIDERS[p]?.label ?? p;
 import { Focus } from "./focus.ts";
 import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
 import { Tutorial } from "./tutorial.ts";
-import { BLINK_HOME } from "./config.ts";
+import { BLINK_HOME, ROOT } from "./config.ts";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -44,8 +44,8 @@ const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
 const MODE = (process.env.BLINK_MODE ?? "ptt") as "ptt" | "wake" | "always";
 const SPEECH_SILENCE_MS = MODE === "ptt" ? SILENCE_MS : Math.max(SILENCE_MS, 900);
 const SESSION = randomUUID().slice(0, 8);
-const LOG = process.env.BLINK_LOG ?? "logs/audit.jsonl";
-mkdirSync("logs", { recursive: true });
+const LOG = process.env.BLINK_LOG ?? path.join(ROOT, "logs", "audit.jsonl"); // in the Blink folder, wherever it starts from
+mkdirSync(path.dirname(LOG), { recursive: true });
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;

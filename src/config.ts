@@ -1,11 +1,15 @@
 // Settings, loaded before anything else reads process.env.
-// Order: real environment > .env in the project > ~/.blink/config.json (written by `npm run setup`).
+// Order: real environment > .env in the Blink folder > ~/.blink/config.json (written by `npm run setup`).
+// The .env is the one next to package.json, never one in whatever folder `blink` happens to run from: another
+// project's .env could hold its own keys and settings.
 // The API key lives in the macOS Keychain (service "blink"), never in a file.
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const BLINK_HOME = process.env.BLINK_HOME ?? path.join(homedir(), ".blink");
 export const CONFIG_FILE = path.join(BLINK_HOME, "config.json");
 export const KEYCHAIN = { service: "blink", account: "anthropic-api-key" };
@@ -24,6 +28,7 @@ export function keychainKey(): string | undefined {
   } catch { return undefined; }
 }
 
-if (existsSync(".env")) process.loadEnvFile(".env");
+const DOTENV = path.join(ROOT, ".env");
+if (existsSync(DOTENV)) process.loadEnvFile(DOTENV);
 for (const [k, v] of Object.entries(readConfig())) if (!process.env[k] && v !== "") process.env[k] = String(v);
 if (!process.env.ANTHROPIC_API_KEY) { const k = keychainKey(); if (k) process.env.ANTHROPIC_API_KEY = k; }

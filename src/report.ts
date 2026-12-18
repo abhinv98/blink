@@ -5,8 +5,10 @@
 import { readFileSync, existsSync, writeFileSync, watchFile } from "node:fs";
 import type { Step } from "./trace.ts";
 import { normalize } from "./fastpath.ts";
+import { ROOT } from "./config.ts";
+import path from "node:path";
 
-const LOG = process.env.BLINK_LOG ?? "logs/audit.jsonl";
+const LOG = process.env.BLINK_LOG ?? path.join(ROOT, "logs", "audit.jsonl");
 const args = process.argv.slice(2);
 const WATCH = args.includes("--watch");
 const ONLY_LAST = args.includes("--session") && args[args.indexOf("--session") + 1] === "last";
@@ -186,5 +188,5 @@ if (WATCH) {
 } else {
   const text = render(load());
   console.log(text);
-  if (existsSync(LOG)) { writeFileSync("logs/report.md", "```\n" + text + "\n```\n"); console.log("\nSaved logs/report.md"); }
+  if (existsSync(LOG)) { const out = path.join(path.dirname(LOG), "report.md"); writeFileSync(out, "```\n" + text + "\n```\n"); console.log(`\nSaved ${out}`); }
 }
