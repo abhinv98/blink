@@ -71,6 +71,10 @@ export function installedApps(): string[] {
   return appCache.names;
 }
 
+// What people call apps, by the installed app's name.
+const SPOKEN_ALIASES: Record<string, string> = { "vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "code": "Visual Studio Code", "chrome": "Google Chrome",
+  "google chrome": "Google Chrome", "apple music": "Music", "itunes": "Music", "settings": "System Settings", "system preferences": "System Settings",
+  "word": "Microsoft Word", "excel": "Microsoft Excel", "powerpoint": "Microsoft PowerPoint", "teams": "Microsoft Teams", "outlook": "Microsoft Outlook" };
 // Words that aren't an app's name: "open app" must not open whichever app has "app" in its name.
 const GENERIC = /^(app|apps|application|applications|it|that|this|one|something|thing|program|the app)$/i;
 // "K I R O", "hero spelt K I R O": spelled letters are the name.
@@ -86,12 +90,15 @@ export type AppResolution = { name: string; changed: boolean } | { generic: true
 export function resolveApp(spoken: string, apps = installedApps()): AppResolution {
   const raw = (spelled(spoken) ?? spoken).replace(/\b(the|my|app|application)\b/gi, " ").replace(/\s+/g, " ").trim();
   if (!raw || GENERIC.test(raw) || GENERIC.test(spoken.trim())) return { generic: true };
+  const alias = SPOKEN_ALIASES[raw.toLowerCase()];
+  if (alias && apps.some((a) => a.toLowerCase() === alias.toLowerCase())) return { name: alias, changed: true };
   const q = raw.toLowerCase();
   const exact = apps.find((a) => a.toLowerCase() === q);
   if (exact) return { name: exact, changed: exact !== spoken.trim() };
   if (!apps.length || apps.some((a) => { const n = a.toLowerCase(); return n === q || n.startsWith(q) || (q.length > 3 && n.includes(q)); })) return { name: raw, changed: raw !== spoken.trim() };
   if (/^(google )?chrome$|^opera( gx)?$|^vs ?code$|^settings$|^word$|^excel$|^teams$/i.test(q)) return { name: raw, changed: false }; // blinkd's aliases
-  const m = bestMatch(raw, apps, (a) => a, 0.62);
+  // A short name has to be almost exact: "bed" is not Zed.
+  const m = bestMatch(raw, apps, (a) => a, letters(raw).length <= 3 ? 0.8 : 0.62);
   return m && "item" in m ? { name: m.item, changed: true } : { unknown: true };
 }
 

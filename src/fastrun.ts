@@ -26,7 +26,7 @@ export async function executePlan(plan: Plan, o: {
   }
   // Spoken app names are matched to installed apps ("hero spelt K I R O" is Kiro). "open app" names no app.
   for (const s of plan.steps) {
-    if (s.cmd !== "open_app" || typeof s.args?.name !== "string" || s.args.profile) continue;
+    if ((s.cmd !== "open_app" && s.cmd !== "quit_app") || typeof s.args?.name !== "string" || s.args.profile) continue;
     const r = resolveApp(s.args.name);
     if ("generic" in r) return { label: plan.label, error: "Which app? Say its name.", waited: 0, uncertain: false, outcome: "failed",
       steps: [{ action: "open_app", target: s.args.name, at: 0, ms: 0, ok: false, check: "failed", error: "Which app? Say its name." }] };

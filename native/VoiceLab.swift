@@ -40,7 +40,7 @@ func now() -> Double { Date().timeIntervalSince1970 * 1000 }
 var file: String?, outDir = NSTemporaryDirectory(), locales = ["en-US", "en-IN"], hints: [String] = []
 var prerollMs = 300, completeMs = 500, incompleteMs = 1500, maxMs = 30000
 var marginDb: Float = 10
-var minPeakDb: Float = -35, minSpeechMs = 300
+var minPeakDb: Float = -35, minSpeechMs = 300, fastMs = 250
 var asr = true
 do {
     var a = Array(CommandLine.arguments.dropFirst())
@@ -102,6 +102,7 @@ final class Lab {
     var audioMs: Double = 0, speechStart: Double = 0, lastSpeech: Double = 0
     var live: SFSpeechAudioBufferRecognitionRequest?, task: SFSpeechRecognitionTask?, box = Box()
     var carry: [Float] = []
+    var fast = false // the driver says the words so far are a complete command: end after fastMs of silence
 
     func feed(_ s: [Float]) { proc.async { self.carry += s; while self.carry.count >= frame { let f = Array(self.carry.prefix(frame)); self.carry.removeFirst(frame); self.step(f) } } }
 
@@ -129,10 +130,10 @@ final class Lab {
         let words = box.get().0.lowercased().split(separator: " ")
         let incomplete = words.isEmpty || dangling.contains(String(words.last!))
         if quietMs >= completeMs && incomplete && !held { held = true; emit(["event": "hold", "word": words.last.map(String.init) ?? "", "t": audioMs]) }
-        if quietMs >= (incomplete ? incompleteMs : completeMs) || audioMs - speechStart >= Double(maxMs) { end(quietMs) }
+        if quietMs >= (fast ? fastMs : incomplete ? incompleteMs : completeMs) || audioMs - speechStart >= Double(maxMs) { end(quietMs) }
     }
     private func begin() {
-        speaking = true; streak = 0; silence = 0; held = false; peak = -120; clipped = 0; speechFrames = 3
+        speaking = true; streak = 0; silence = 0; held = false; peak = -120; clipped = 0; speechFrames = 3; fast = false
         speechStart = audioMs - Double(ring.count) / 16; lastSpeech = audioMs; cur = ring; ring = []
         box = Box()
         if let r = primary {
@@ -140,7 +141,12 @@ final class Lab {
             req.requiresOnDeviceRecognition = true; req.shouldReportPartialResults = true; req.addsPunctuation = false
             req.taskHint = .dictation; req.contextualStrings = hints
             let b = box
-            task = r.recognitionTask(with: req) { res, _ in if let res { b.set(res.bestTranscription.formattedString, final: res.isFinal) } }
+            task = r.recognitionTask(with: req) { res, _ in
+                guard let res else { return }
+                let t = res.bestTranscription.formattedString
+                if t != b.get().0 { emit(["event": "partial", "text": t]) }
+                b.set(t, final: res.isFinal)
+            }
             req.append(buffer(cur[...]))
             live = req
         }
@@ -240,5 +246,8 @@ input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { b, _ in lab.feed(con
 do { try engine.start() } catch { emit(["event": "error", "error": "can't start the microphone: \(error.localizedDescription)"]); exit(1) }
 emit(["event": "ready", "source": "microphone", "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?", "sampleRate": fmt.sampleRate, "channels": fmt.channelCount])
 // Ends when stdin closes (the driver quits).
-Thread { while readLine() != nil {}; engine.stop(); lab.flush(); lab.pending.wait(); emit(["event": "done"]); exit(0) }.start()
+Thread {
+    while let l = readLine() { if l == "fast" || l == "slow" { let f = l == "fast"; lab.proc.async { lab.fast = f } } }
+    engine.stop(); lab.flush(); lab.pending.wait(); emit(["event": "done"]); exit(0)
+}.start()
 RunLoop.main.run()

@@ -103,7 +103,7 @@ export function fastPlan(raw: string): Plan | null {
   if (press) return { label: `Press “${press[1]}” ${press[2]}`, steps: [{ cmd: "press_text", args: { query: press[1] } }] };
 
   // "close all the tabs": the front browser window, all its tabs. Closing asks for your yes (the native check).
-  if (/^(?:(?:can|could) you |please |just )*(?:close|shut)(?: down)? (?:all|every)(?: of)?(?: the| my)?(?: (?:current|open|opened))? tabs?(?: (?:that are |which are )?(?:open|opened|in (?:this|the|my) (?:window|browser|chrome)))*$/.test(t))
+  if (CLOSE_ALL_TABS.test(t.replace(CLOSE_ALL_TAIL, "").replace(/^(?:(?:now|ok|okay|so|and|then|yes)[, ]+)+/, "")) || /^(?:the )?tabs (?:that are |which are )?open,? close (?:them|it) all$/.test(t))
     return { label: "Close all tabs in this window", steps: [{ cmd: "key", args: { combo: "cmd+shift+w" } }] };
   // "go to the twitch tab": switch to an open tab instead of opening anything
   let m = t.match(/^(?:go back to|back to|return to|go to|switch to|switch back to|open|show)(?: the| my)? (.+?) tab$/);
@@ -178,7 +178,7 @@ const VOLUME_STEP = { little: 6, bit: 6, lot: 20, default: 10 };
 function everyday(t: string): Plan | null {
   let m: RegExpMatchArray | null;
   // Volume: "turn the sound down a little", "volume up", "louder", "mute", "set the volume to 30"
-  if ((m = t.match(/^(?:turn |make |put )?(?:the |my )?(?:volume|sound|audio)(?: level)? (up|down|louder|quieter|softer|higher|lower)(?: (?:a )?(little|bit|lot)(?: more)?)?$/))
+  if ((m = t.match(/^(?:turn |make |put )?(?:the |my )?(?:volume|sound|audio)(?: level)? (up|down|louder|quieter|softer|higher|lower)(?: (?:a )?(little|bit|lot)(?: bit)?(?: more)?)?$/))
     || (m = t.match(/^(?:turn|make) (?:it|the sound|the volume|the audio) (up|down|louder|quieter|softer)(?: (?:a )?(little|bit|lot))?$/))
     || (m = t.match(/^(louder|quieter|softer)(?: (?:a )?(little|bit|lot))?$/))) {
     const up = /up|louder|higher/.test(m[1]);
@@ -221,6 +221,10 @@ const TYPE_TARGETS: Record<string, string> = {
   safari: "Safari", chrome: "Google Chrome", "google chrome": "Google Chrome", word: "Microsoft Word", "microsoft word": "Microsoft Word",
 };
 const TYPE_INTO = new RegExp(`^(.+?)\\s+(?:in|into|inside)\\s+(?:the |my )?(${Object.keys(TYPE_TARGETS).join("|")})(?: app| window)?[.!]?$`, "i");
+
+// "close all the tabs", with the words people put around it: "now", "that are open in chrome", "right now".
+const CLOSE_ALL_TABS = /^(?:(?:can|could|would) you |please |just )*(?:close|shut)(?: down)? (?:all|every)(?: of)?(?: the| my)?(?: (?:current|open|opened))? tabs?$/;
+const CLOSE_ALL_TAIL = /(?: (?:that are|which are|that's|thats)?(?: currently)? (?:open|opened))?(?: (?:in|on) (?:this|the|my)? ?(?:window|browser|chrome|google chrome|safari))?(?: (?:right now|right|now|please|for me))*$/;
 
 export function appName(spoken: string): string {
   const s = normalize(spoken).replace(/^(the|my)\s+/, "");

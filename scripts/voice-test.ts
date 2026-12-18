@@ -18,6 +18,7 @@ import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "../src/w
 import { chromeProfilesInOrder, installedApps, resolveApp } from "../src/names.ts";
 import { fastPlan } from "../src/fastpath.ts";
 import { isProfileCommand } from "../src/profiles.ts";
+import { choose, correct, intentOf, understood } from "../src/hearing.ts";
 
 const args = process.argv.slice(2);
 const opt = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
@@ -78,6 +79,8 @@ const rows: Row[] = [];
 let current = FREE || FILE ? undefined : 0;
 const perPrompt = new Map<number, number>();
 let advance: ReturnType<typeof setTimeout> | undefined;
+let lastFast = false;
+const combined: { prompt?: string; intent: string; readyMs: number; asked: boolean }[] = [];
 
 const lab = spawn(BIN, [...(FILE ? ["--file", FILE] : []), "--out", dir, "--locales", LOCALES.join(","), "--hints", path.join(dir, "hints.txt"),
   ...["--complete", "--incomplete", "--margin"].flatMap((k) => (opt(k) ? [k, opt(k)!] : []))], { stdio: ["pipe", "pipe", "inherit"] });
@@ -92,6 +95,9 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
   if (e.event === "ready") { console.log(`Listening on ${e.mic ?? e.source} (${e.sampleRate} Hz, ${e.channels} channel${e.channels === 1 ? "" : "s"}). Nothing on the Mac is controlled.`); showPrompt(); }
   if (e.event === "error") console.log(`voice lab: ${e.error}`);
   if (e.event === "hold") process.stdout.write(`   … waiting (sentence looks unfinished${e.word ? `: "${e.word}"` : ""})\n`);
+  // The words so far already make a complete command: the lab may end the sentence after a short pause.
+  if (e.event === "partial") { const fast = understood(intentOf(correct(e.text).text)); if (fast !== lastFast) { lab.stdin?.write(fast ? "fast\n" : "slow\n"); lastFast = fast; } }
+  if (e.event === "speech_start") lastFast = false;
   if (e.event === "ignored") process.stdout.write(`\x1b[2m   (ignored a quiet sound: ${e.peakDb} dB, ${e.speechMs} ms)\x1b[0m\n`);
   // More speech straight after an utterance is the rest of the same sentence (it was cut off): stay on this prompt.
   if (e.event === "speech_start" && advance) { clearTimeout(advance); advance = undefined; }
@@ -106,12 +112,19 @@ createInterface({ input: lab.stdout! }).on("line", async (line) => {
     results.whisper = { text: w.text, ms: Math.round(performance.now() - t0), wouldDo: wouldDo(w.text) };
   }
   if (p) for (const r of Object.values(results)) r.accuracy = accuracy(spoken(p), r.text);
+  // The way Blink would hear it: Apple's live words (US English), corrected, with whisper only when they aren't a command.
+  const liveKey = `apple ${LOCALES[0]}`;
+  let asked = false;
+  const pick = await choose(results[liveKey]?.text ?? "", results.whisper ? async () => { asked = true; return results.whisper.text; } : undefined);
+  const readyMs = e.endpointMs + (results[liveKey]?.ms ?? 0) + (asked ? results.whisper.ms : 0);
+  combined.push({ prompt: p, intent: pick.intent, readyMs, asked });
   const row: Row = { prompt: p, n: e.n, file: e.file, endpointMs: e.endpointMs, held: e.heldForIncomplete, speechMs: e.speechMs, peakDb: e.peakDb, noiseDb: e.noiseDb, clipped: e.clippedSamples, results };
   rows.push(row);
   appendFileSync(path.join(dir, "results.jsonl"), JSON.stringify(row) + "\n");
   if (current !== undefined && !finished) { if (advance) clearTimeout(advance); advance = setTimeout(() => { advance = undefined; if (current !== undefined) { current++; showPrompt(); } }, 2500); }
   if (p) console.log(`   for: "${spoken(p)}"`);
   console.log(`   heard (${(e.speechMs / 1000).toFixed(1)} s of speech, ended after ${e.endpointMs} ms of silence${e.heldForIncomplete ? ", waited for the rest" : ""}; level ${e.peakDb} dB, noise ${e.noiseDb} dB${e.clippedSamples ? `, ${e.clippedSamples} clipped samples` : ""}):`);
+  console.log(`   \x1b[1mBlink would: ${pick.intent}\x1b[0m  (${asked ? "whisper asked" : "Apple's words"}${pick.corrected ? `, corrected from "${pick.corrected}"` : ""}; ready about ${readyMs} ms after you stopped)`);
   for (const [k, r] of Object.entries(results)) console.log(`     ${k.padEnd(13)} ${r.accuracy !== undefined ? `${String(Math.round(r.accuracy * 100)).padStart(3)}%` : "    "}  ${String(r.ms).padStart(5)} ms  "${r.text}"  ${"\x1b[2m"}${r.wouldDo}\x1b[0m`);
 });
 lab.on("exit", () => finish());
@@ -143,6 +156,10 @@ function finish() {
     const cut = [...perPrompt.entries()].filter(([, n]) => n > 1).map(([i]) => PROMPTS[i]);
     const missed = PROMPTS.filter((_, i) => perPrompt.get(i) === -1);
     md.push("", `Sentences split in two (cut off early): ${cut.length ? cut.join("; ") : "none"}.`, `Skipped or not detected: ${missed.length ? missed.join("; ") : "none"}.`);
+  }
+  if (combined.length) {
+    const ms = combined.map((c) => c.readyMs).sort((a, b) => a - b);
+    md.push("", `Blink's way (Apple live + corrections + whisper when needed): median ${ms[Math.floor(ms.length / 2)]} ms after you stopped, slowest ${ms.at(-1)} ms, whisper asked ${combined.filter((c) => c.asked).length} of ${combined.length}. What it would do for each is under "Every utterance"; node scripts/voice-score.ts scores it.`);
   }
   md.push("", "## Every utterance", "");
   for (const r of rows) md.push(`- ${r.prompt ? `**${spoken(r.prompt)}**` : `#${r.n}`}: ${Object.entries(r.results).map(([k, x]) => `${k}: "${x.text}"${x.accuracy !== undefined ? ` (${Math.round(x.accuracy * 100)}%)` : ""}`).join(" · ")}`);

@@ -1097,8 +1097,10 @@ func handle(_ msg: [String: Any]) {
     case "quit_app":
         // Quitting is destructive, so only an exact name (or a known alias) counts, never a partial match.
         let want = canonical(msg["name"] as? String ?? "")
+        // Exact only: the name in the menu bar, or the app's file name ("Visual Studio Code" runs as "Code").
         guard !want.isEmpty, let app = NSWorkspace.shared.runningApplications.first(where: {
-            $0.activationPolicy == .regular && (($0.localizedName ?? "").lowercased().replacingOccurrences(of: "\u{200e}", with: "") == want)
+            $0.activationPolicy == .regular && (($0.localizedName ?? "").lowercased().replacingOccurrences(of: "\u{200e}", with: "") == want
+                || ($0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() ?? "") == want)
         }) else { reply(error: "app not running"); return }
         if let stop = checkAction(msg, app: app, element: nil, forced: .confirm("Quit")) { reply(stop); return }
         reply(["name": app.localizedName ?? "", "quit": app.terminate()])

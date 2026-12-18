@@ -17,6 +17,7 @@ import { runModelTask, modelOutcome } from "./orchestrate.ts";
 import { installLocalOnlyGuard } from "./netguard.ts";
 import { fenced } from "./policy.ts";
 import { isProfileCommand, profileCommand } from "./profiles.ts";
+import { COUNT_TABS, LIST_APPS } from "./hearing.ts";
 import { chromeProfilesInOrder, installedApps } from "./names.ts";
 import { Task, track, cancelAll } from "./task.ts";
 import type { Candidate } from "./providers/router.ts";
@@ -201,8 +202,6 @@ function writeAudit(a: Audit) {
   appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n", { mode: 0o600 }); // your words: readable by you only
 }
 
-const COUNT_TABS = /^(?:(?:can|could) you )?(?:please )?(?:(?:tell|show) me )?(?:how many|the number of)\b.{0,40}\btabs?\b/i;
-const LIST_APPS = /^(?:(?:can|could) you )?(?:please )?(?:(?:what|which)\b.{0,30}\b(?:apps|applications|programs)\b.{0,25}\b(?:running|open|active)\b|(?:list|show(?: me)?|tell me)\b.{0,20}\b(?:running|open|active)?\s*(?:apps|applications|programs)\b(?!.*\b(?:folder|store)\b))/i;
 const WINDOWS_BACK = /\b(bring|put|get)\b.*\bwindows? back\b|\brestore (my |the )?windows\b|\bhide (the )?desktop\b/i;
 const DESKTOP = /\b(show|reveal|go to|clear)\b.*\bdesktop\b|\bon my desktop\b/i;
 
