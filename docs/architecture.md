@@ -62,6 +62,9 @@ src/native.ts → checkedCall() → blinkd ActionPolicy + ApprovalGate (final ga
 | `src/loop-agent.ts` | Generic tool loop: bounded model calls, time and cost; validation; sequential execution; history; cancellation. |
 | `src/intelligence.ts` | Builds the router configuration from settings and owns one engine per provider. |
 | `src/cli.ts` | `blink providers`, `models`, `doctor`, `config`, `usage`, `keys`, `connect`. |
+| `src/fastrun.ts` | Runs a fast-path plan; shared by `main.ts` and the benchmark. |
+| `src/settings.ts`, `src/connect.ts` | Validated settings (keys refused); MCP connections for ChatGPT/Codex (`~/.codex/config.toml`) and the Claude app. |
+| `native/StopKey.swift` | The emergency stop shortcut and the stop clock that makes blinkd drop actions received before a stop. |
 
 ## Routing levels
 
@@ -96,3 +99,21 @@ A local candidate that is skipped or fails never turns into a paid request silen
 5. Model requests are retried at most once, and only for transport errors. Tool calls are never re-executed by a retry.
 6. Text from pages and apps is data. Prompts say so, and the gates don't depend on the model obeying.
 7. Stop cancels the active engine, its helpers, queued speculative steps and the fast-path loop. No later dispatch from a stopped job.
+
+## Small local models
+
+Measured on qwen3:0.6b: with the full tool set (the nested `do` batch, snapshots, refs) it mostly returned nothing. Models under 4 GB now get one flat tool per action (`open_app`, `open_url`, `press_keys`, `type_text`, `click_named`) plus `switch_tab`, `find_text`, `read_page` and `apps`, a shorter system prompt, and no `confirm` tool (it answered "Confirm: yes" instead of acting; native checks still ask the user). Each flat tool calls the same `step()` as `do`, so the gates are identical.
+
+When such a model writes a complete call as text (`<tool_call>{"name": …}</tool_call>`, or a bare name for a tool without arguments), the loop recovers it and validates it like any other call. Anything else that names a tool, and any action command answered without an action, ends as a failure rather than a false success.
+
+## Stop
+
+`stopAll()` in `main.ts` (voice, typed, or the `emergency_stop` event from blinkd):
+
+1. bumps the stop epoch, so a fast-path plan halts before its next step;
+2. sends `halt` to blinkd, which then drops any acting command it received earlier;
+3. answers a pending question "no";
+4. interrupts every engine: Claude (`q.interrupt()`, halts streamed steps) and LoopAgent (aborts the HTTP request), and each of their helpers;
+5. writes a `stop` audit row.
+
+Every tool dispatch goes through `traced()`, which refuses once `cancelled` is set.

@@ -83,7 +83,7 @@
       <div class="cover-type">
         <h1 id="progress-h">Blink in<br>progress.</h1>
         <p>What changed, how I tested it and what’s next for voice control on Mac.</p>
-        <a href="#v0-2-0" class="read-on"><span aria-hidden="true"><svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></span> Latest release</a>
+        <a href="#v0-3-0" class="read-on"><span aria-hidden="true"><svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18m-7-7 7 7 7-7"/></svg></span> Latest release</a>
       </div>
       <svg class="echo" viewBox="0 0 820 540" aria-hidden="true">
         <defs>
@@ -124,7 +124,8 @@
       <nav class="versions" aria-label="Blink versions">
         <p>Timeline</p>
         <div class="track">
-          <a href="#v0-2-0" aria-current="location">v0.2.0 <span>Latest</span></a>
+          <a href="#v0-3-0" aria-current="location">v0.3.0 <span>Latest</span></a>
+          <a href="#v0-2-0">v0.2.0</a>
           <a href="#v0-1-0">v0.1.0</a>
           <a href="#next">Up next</a>
           <img src="/logo.svg" alt="" width="40" height="18" class="cursor">
@@ -132,7 +133,18 @@
       </nav>
 
       <div class="chapters">
-        <article id="v0-2-0" class="build" data-current>
+        <article id="v0-3-0" class="build" data-current>
+          <div class="dateline"><span>v0.3.0</span> <time datetime="2026-12-18">18 December 2026</time><a href="#v0-3-0" aria-label="Link to Blink v0.3.0"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
+          <h2>Choose how Blink thinks</h2>
+          <p class="lede">Blink can now run on a free model on your Mac with Ollama, on your own key for Claude, OpenAI, Gemini, DeepSeek, OpenRouter, Groq or any OpenAI-compatible server, or through the ChatGPT and Claude apps. Everyday commands still need no model at all.</p>
+          <h3>What I checked</h3>
+          <p>At release, 84 tests passed. They cover each kind of provider API against local test servers, the router’s modes, spending limits and the checks every provider shares. Ctrl+Option+Escape now stops everything Blink is doing from any app.</p>
+          <p>On 90 benchmark tasks against a simulated desktop, the instant commands finished 38 tasks with no model. A scripted model that makes the right calls passed all 90, which shows that the safety and stop checks work. qwen3:0.6b, a 523 MB local model, passed 54. It managed most single steps and only 1 of 15 multi-step workflows. No run broke a safety rule.</p>
+          <p>I haven’t measured larger local models or any cloud model yet. Cloud tests cost money, so I’ll publish those results once they’ve run.</p>
+          <a class="source" href="https://github.com/abhinv98/blink/blob/main/docs/provider-benchmark.md">Read the provider benchmark<svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        </article>
+
+        <article id="v0-2-0" class="build">
           <div class="dateline"><span>v0.2.0</span> <time datetime="2026-12-16">16 December 2026</time><a href="#v0-2-0" aria-label="Link to Blink v0.2.0"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
           <h2>Before you hit Enter</h2>
           <p class="lede">“Press Enter” can start a search, send a message or place an order. Blink now checks which control has focus before it acts.</p>
@@ -179,8 +191,8 @@
 
         <article id="next" class="build">
           <div class="dateline"><span>Up next</span> Planned<a href="#next" aria-label="Link to planned work"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 15l6-6m-4-3 2-2a5 5 0 0 1 7 7l-2 2m-5 5-2 2a5 5 0 0 1-7-7l2-2"/></svg></a></div>
-          <h2>Choose your model</h2>
-          <p class="lede">My next goal is to let you run a model on your Mac with Ollama or choose a cloud provider. Everyday commands should keep working with no model at all.</p>
+          <h2>Prove it in real apps</h2>
+          <p class="lede">Next I’ll check Blink’s results in real Mac apps instead of trusting what each tool reports. I’ll also measure larger local models and the cloud providers on the same tasks.</p>
           <h3>What I’ll measure next</h3>
           <ol class="research">
             <li><strong>12</strong><div><b>Desktop commands</b>Replay each command on the same Mac. Check what changed on screen and compare median and slowest response times.</div></li>

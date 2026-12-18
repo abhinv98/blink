@@ -1,5 +1,7 @@
 # Blink vs Skydive
 
+For the comparison of model providers (local, cloud, none) on 90 tasks, see [provider-benchmark.md](provider-benchmark.md).
+
 Measured 16 Dec 2026. Everything below is either OpenAI's own published figure (marked) or something we measured
 ourselves; nothing is estimated from marketing claims.
 
