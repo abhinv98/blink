@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/styles.css?v=hello1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css">
-  <script defer src="/guides.js"></script>
+  <link rel="stylesheet" href="/guides.css?v=2">
+  <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
@@ -112,13 +112,19 @@
       </aside>
     </div>
     <section class="chapter">
-      <h2>How do I start without Claude?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How do I start without Claude?</h2>
+      </div>
       <div class="copy"><p>Install <a href="/#start">Blink from source</a> on macOS 14 or later. You’ll need Node.js 23.6 or later and Apple’s Command Line Tools. On a fresh setup, leave the API key blank. You can decline the Claude Desktop connection.</p>
 <p>From the Blink folder, start voice control with the agent disabled. This flag also works if a key was saved earlier.</p><pre><code>npm start -- --no-agent</code></pre>
 <p>Allow Accessibility, Microphone and Speech Recognition when prompted. Restart Blink after changing permissions. Hold Right Option, say “Open Safari” and let go. To try typed input instead, quit with Ctrl+C and run this command.</p><pre><code>npm run text -- --no-agent</code></pre></div>
     </section>
     <section class="chapter" id="list">
-      <h2>What can I say?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>02</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What can I say?</h2>
+      </div>
       <div class="copy"><table><thead><tr><th scope="col">Command</th><th scope="col">What Blink does</th></tr></thead>
 <tbody>
 <tr><th scope="row"><span data-native="open_app">Open Safari</span></th><td>Opens Safari or brings it to the front.</td></tr>
@@ -134,7 +140,10 @@
 </tbody></table><p>Try one instruction at a time. Check the active app before sending a shortcut. Browser support varies, and a window may expose very little text to Accessibility.</p></div>
     </section>
     <section class="chapter">
-      <h2>Where does the free part end?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>03</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>Where does the free part end?</h2>
+      </div>
       <div class="copy"><p>“Find pricing on this page” looks for a word. “Which plan is best for my team?” asks for a judgment. Blink v0.2 can send that second request to Claude when the agent is enabled. With <code>--no-agent</code>, an unmatched command stops instead.</p>
 <p>Native control and speech recognition are separate. Choose “Any language” for local whisper.cpp transcription after the model download. Apple speech recognition runs on-device when supported. Opening a website still sends a request to that site.</p>
 <p>Inspect the <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/fastpath.ts">command patterns</a> and <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/main.ts">window handling</a>, or check your own route with <code>npm run report</code>.</p></div>

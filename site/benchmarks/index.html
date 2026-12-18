@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/styles.css?v=hello1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css">
-  <script defer src="/guides.js"></script>
+  <link rel="stylesheet" href="/guides.css?v=2">
+  <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
@@ -112,12 +112,18 @@
       </aside>
     </div>
     <section class="chapter">
-      <h2>How were these measured?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How were these measured?</h2>
+      </div>
       <div class="copy"><p>On 16 December 2026, the <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/bench/parity.ts">replay script</a> started Chrome with three tabs and sent individual typed commands through Blink. The table shows a single saved run. Each time runs from the command to Blink reporting that its action finished. Speech recognition is excluded.</p>
 <p>“URL” checks the destination or domain. “App” checks the frontmost application. “None” means Blink reported completion without an independent check. Even a passing URL check on the GitHub task says nothing about the accuracy of the answer.</p></div>
     </section>
     <section class="chapter" id="results">
-      <h2>All 12 commands</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>02</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>All 12 commands</h2>
+      </div>
       <div class="copy"><p>Read the <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/bench/parity-results.json">recorded JSON</a> alongside the actions. The file also lists two gaps, a drag task and a visual game, that were excluded from this run.</p><table><thead><tr><th scope="col">Typed command</th><th scope="col">Route</th><th scope="col">Time</th><th scope="col">Check</th></tr></thead>
 <tbody>
 <tr><th scope="row">go to the wikipedia tab</th><td>Native</td><td>248 ms</td><td>URL</td></tr>
@@ -135,12 +141,18 @@
 </tbody></table></div>
     </section>
     <section class="chapter">
-      <h2>What can these numbers tell us?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>03</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What can these numbers tell us?</h2>
+      </div>
       <div class="copy"><p>For these selected commands, changing a tab or finding a named link often required no LLM call. The native route share cannot predict how many of your tasks Blink will complete. The sample is small and includes partial checks.</p>
 <p>The <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/docs/benchmark.md">original comparison</a> covers three Blink runs and a <a href="https://youtu.be/UJMrCTgJi0I">recorded Skydive demo</a>. Voice input, starting conditions and tasks differ. Read the <a href="/skydive-alternative/">comparison guide</a> for the practical trade-offs.</p></div>
     </section>
     <section class="chapter">
-      <h2>How can I check my own Mac?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>04</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How can I check my own Mac?</h2>
+      </div>
       <div class="copy"><p>Start with the <a href="/macos-voice-commands/">native commands</a> and run <code>npm run report</code> to inspect your own timings. Check the resulting app, tab or selection independently.</p>
 <p>To run the full historical script, review it first. It controls Chrome, visits live sites, writes benchmark files and may incur API charges. Use a clean test checkout, a dedicated profile and synthetic data. The public sites and model responses can change.</p><pre><code>npm run bench:parity</code></pre></div>
     </section>

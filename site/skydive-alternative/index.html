@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/styles.css?v=hello1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css">
-  <script defer src="/guides.js"></script>
+  <link rel="stylesheet" href="/guides.css?v=2">
+  <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
@@ -112,7 +112,10 @@
       </aside>
     </div>
     <section class="chapter">
-      <h2>Which one fits my Mac?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>Which one fits my Mac?</h2>
+      </div>
       <div class="copy"><p>Choose Blink if you want to inspect the code, use common commands without an AI subscription or expose Mac tools to Claude Desktop. Choose Skydive if you prefer working directly inside ChatGPT and steering a task as it unfolds.</p><table><thead><tr><th scope="col">Feature</th><th scope="col">Blink v0.2</th><th scope="col">Skydive</th></tr></thead>
 <tbody>
 <tr><th scope="row">Where you start</th><td>Terminal or a connected MCP client</td><td>ChatGPT desktop app for Mac</td></tr>
@@ -122,17 +125,26 @@
 </tbody></table><p>See the <a href="https://openai.com/index/meet-skydive/">Skydive announcement</a> and <a href="https://github.com/abhinv98/blink">Blink source</a>. GroundUP develops Blink independently of OpenAI.</p></div>
     </section>
     <section class="chapter">
-      <h2>How much does Blink cost?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>02</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How much does Blink cost?</h2>
+      </div>
       <div class="copy"><p>Built-in actions have no LLM fee. Try <a href="/macos-voice-commands/">ten commands with the agent off</a>. When the agent is enabled, unmatched commands and some failed actions can go to the Anthropic API and incur charges.</p>
 <p>With the <a href="/mcp-server/">MCP server</a>, you give the task to Claude Desktop. Your account limits apply there. Blink’s own voice mode uses a separate API key for Claude requests.</p></div>
     </section>
     <section class="chapter">
-      <h2>What about speed and accuracy?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>03</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What about speed and accuracy?</h2>
+      </div>
       <div class="copy"><p>In a <a href="/benchmarks/#results">saved typed run</a>, Blink switched back to an open Wikipedia tab in 72 milliseconds. Finding and highlighting a passage about a film took over five seconds with Claude. Only the tab switch had an automated outcome check.</p>
 <p>The <a href="/#speed">side-by-side timings</a> use a recorded Skydive voice demo and typed Blink commands. They show different tasks and input methods. They cannot establish an overall speed ranking.</p></div>
     </section>
     <section class="chapter">
-      <h2>Where does Blink struggle?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>04</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>Where does Blink struggle?</h2>
+      </div>
       <div class="copy"><p>Text labels work well for ordinary controls. A canvas, an unlabeled button or a precise drag can require a screenshot and a model, and the result may be wrong. Watch the target and say “stop” to interrupt. Review <a href="/progress/#v0-2-0">how confirmations work</a> before handing over control.</p></div>
     </section>
     <nav class="related" aria-label="More about Blink">

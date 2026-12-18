@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/styles.css?v=hello1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css">
-  <script defer src="/guides.js"></script>
+  <link rel="stylesheet" href="/guides.css?v=2">
+  <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
@@ -112,14 +112,20 @@
       </aside>
     </div>
     <section class="chapter" id="connect">
-      <h2>How do I connect it?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How do I connect it?</h2>
+      </div>
       <div class="copy"><p>Install Claude Desktop and <a href="/#start">clone Blink</a>. You need macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. From the project directory run:</p><pre><code>npm install
 npm run setup</code></pre>
 <p>Choose to connect the Claude app. On a fresh setup, press Enter at the API key prompt to skip it. Quit and reopen Claude. Allow Claude under System Settings → Privacy &amp; Security → Accessibility when prompted. Try the read-only request above in a new chat.</p>
 <p>The client starts the local server. You don’t need a public URL or a separate running Blink voice session. Tasks you give Claude use your account limits. Commands you speak directly to Blink follow <a href="/macos-voice-commands/">different rules</a>.</p></div>
     </section>
     <section class="chapter">
-      <h2>What does setup write?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>02</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What does setup write?</h2>
+      </div>
       <div class="copy"><p>Setup adds a <code>blink</code> entry to <code>mcpServers</code> in <code>~/Library/Application Support/Claude/claude_desktop_config.json</code>. Back up that file before editing. If configuring manually, merge this example with your existing servers.</p><pre><code>{
   "mcpServers": {
     "blink": {
@@ -133,7 +139,10 @@ npm run setup</code></pre>
 node -p "require('node:path').resolve('src/mcp.ts')"</code></pre></div>
     </section>
     <section class="chapter">
-      <h2>Which tools are available?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>03</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>Which tools are available?</h2>
+      </div>
       <div class="copy"><table><thead><tr><th scope="col">Use case</th><th scope="col">Tools</th></tr></thead>
 <tbody>
 <tr><th scope="row">Inspect a window</th><td><code>apps</code>, <code>snapshot</code>, <code>read_page</code>, <code>find_text</code></td></tr>
@@ -144,7 +153,10 @@ node -p "require('node:path').resolve('src/mcp.ts')"</code></pre></div>
 </tbody></table><p>Start with <code>snapshot</code> for labelled controls. Reserve <code>look</code> for a task that needs a window image. See the <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/agent.ts">tool definitions</a> and <a href="https://github.com/abhinv98/blink/blob/2a32025d0887e6f9d7c1ebec00df1bfbed5eaa50/src/mcp.ts">stdio server</a>. This version excludes the voice confirmation and parallel helper tools.</p></div>
     </section>
     <section class="chapter">
-      <h2>What access am I giving it?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>04</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What access am I giving it?</h2>
+      </div>
       <div class="copy"><p>Only connect a trusted client. Blink can read app content and operate the interface. A client can send text and screenshots to its model. Close sensitive windows before testing. The server leaves recognized confirmation steps to you. <a href="/progress/#v0-2-0">Some controls can be misidentified</a>, so supervise every action.</p>
 <p>If the tools are missing, check the two absolute paths, rebuild the native helper and fully restart the client. To disconnect, remove only the <code>blink</code> entry in the client configuration and restart it.</p></div>
     </section>

@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="/styles.css?v=hello1">
   <script defer src="/brand.js?v=hello1"></script>
   <script type="module" src="/footer.js?v=eyes2"></script>
-  <link rel="stylesheet" href="/guides.css">
-  <script defer src="/guides.js"></script>
+  <link rel="stylesheet" href="/guides.css?v=2">
+  <script defer src="/guides.js?v=2"></script>
 </head>
 <body id="top" class="reading">
   <header class="top">
@@ -112,12 +112,18 @@
       </aside>
     </div>
     <section class="chapter">
-      <h2>Where does computer-use cost come from?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>01</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>Where does computer-use cost come from?</h2>
+      </div>
       <div class="copy"><p>A screenshot-driven agent pays for every step. An image goes to a vision model, and the model returns the next click. A ten-step task means ten model calls, and an agent that gets stuck keeps paying.</p>
 <p>Blink starts with the text macOS already exposes to screen readers: window titles, tab names, and button and link labels. When a command matches a built-in pattern, Blink acts on that text directly. Requests that need judgment, such as summarising an issue or drawing a diagram, go to Claude. Claude reads page text first and falls back to a window image for games, canvases and other pages without an accessibility tree.</p></div>
     </section>
     <section class="chapter">
-      <h2>What does each command cost?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>02</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>What does each command cost?</h2>
+      </div>
       <div class="copy"><table><thead><tr><th scope="col">Route</th><th scope="col">Example</th><th scope="col">Typical time</th><th scope="col">Cost</th></tr></thead>
 <tbody>
 <tr><th scope="row">Native, no model</th><td>“Go back to the GitHub tab”</td><td>70 ms median</td><td>No model fee</td></tr>
@@ -127,13 +133,19 @@
 </tbody></table><p>Times and API costs come from the <a href="https://github.com/abhinv98/blink#speed-and-cost">README</a> and <a href="https://github.com/abhinv98/blink/blob/main/docs/benchmark.md">benchmark notes</a>, measured on one M-series Mac mini with 8 GB of memory in December 2026. Your tasks and Anthropic’s prices will change the numbers.</p></div>
     </section>
     <section class="chapter">
-      <h2>How do I keep it at $0?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>03</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>How do I keep it at $0?</h2>
+      </div>
       <div class="copy"><p>Start Blink with the agent switched off. Built-in commands still run, and anything unmatched stops instead of going to Claude.</p><pre><code>npm start -- --no-agent</code></pre>
 <p>To see where your own commands went, run the report. It summarises logged commands by route and timing, and lists Claude requests that a built-in rule could have handled.</p><pre><code>npm run report</code></pre>
 <p>For tasks that need reasoning but no API key, connect the <a href="/mcp-server/">MCP server</a> to Claude Desktop. Claude reads your windows as text through Blink, which uses less of your plan than sending screenshots.</p></div>
     </section>
     <section class="chapter">
-      <h2>When is Blink the wrong choice?</h2>
+      <div class="chapter-head">
+        <div class="chapter-mark" aria-hidden="true"><span>04</span><i class="chapter-track"><span class="chapter-cursor"><img src="/logo.svg" alt="" width="34" height="15"></span></i></div>
+        <h2>When is Blink the wrong choice?</h2>
+      </div>
       <div class="copy"><p>Blink runs only on macOS 14 or later. Precise drags, games, canvases and CAPTCHAs need a screenshot and a model, and the result can be wrong. Blink is an app with an MCP server, not a package you import into your own code.</p>
 <p>For Windows, Linux or a Python library, look at cross-platform projects such as Cua, Browser Use or Agent S. If you mostly switch apps, move between tabs and find things on a Mac, Blink handles that without a model.</p></div>
     </section>

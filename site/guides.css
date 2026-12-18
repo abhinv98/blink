@@ -28,7 +28,7 @@
 .copy :is(a, code) { text-decoration-thickness: 1px; }
 .copy a:hover, .related a:hover, .intro nav a:hover { background-color: var(--accent); }
 .copy code { font: .87em/1.5 ui-monospace, monospace; }
-.copy pre { margin-bottom: 0; padding: 24px; background: var(--ink); color: var(--paper); border-radius: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy pre { margin-bottom: 0; padding: 24px; background: var(--ink); color: var(--paper); border-radius: 28px; white-space: pre; overflow-wrap: normal; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #ffffff40 transparent; }
 .copy pre code { font-size: clamp(.8rem, 1.2vw, 1.1rem); }
 .copy table { width: 100%; border-collapse: collapse; font-size: clamp(1rem, 1.2vw, 1.1rem); }
 .copy :is(th,td) { text-align: left; padding: 15px 18px 15px 0; vertical-align: top; border-bottom: 1px solid #0d2a1c25; }
@@ -40,8 +40,31 @@
 #results th:first-child { width: auto; }
 .related div { display: flex; flex-direction: column; align-items: start; gap: 10px; font: 300 var(--step-lead)/1.25 var(--display); }
 .related a { text-decoration: none; }
-.related a::after { content: " ↗"; }
+.related a::after { content: "→"; display: inline-block; margin-left: .3em; transition: transform .25s var(--ease); }
+.related a:is(:hover,:focus-visible)::after { transform: translateX(6px); }
 .reading .foot { margin-top: 50px; }
+
+/* Chapter titles hold their place while the answer scrolls. The island cursor
+   travels the rule underneath, so you can see how much of the answer is left. */
+.chapter-head { position: sticky; top: clamp(32px, 4vw, 56px); }
+.chapter-mark { display: flex; align-items: center; gap: 14px; margin-bottom: clamp(18px, 2vw, 28px); }
+.chapter-mark > span { flex: none; padding: 6px 11px; border-radius: var(--pill); background: var(--ink); color: var(--accent); font: 500 13px/1 var(--text); letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.chapter-track { position: relative; display: block; flex: 1; height: 15px; max-width: 360px; }
+.chapter-track::before, .chapter-track::after { content: ""; position: absolute; left: 0; top: 7px; height: 1px; border-radius: var(--pill); }
+.chapter-track::before { right: 0; background: #b5c4b9; }
+.chapter-track::after { top: 6px; height: 3px; width: calc(var(--read, 0) * (100% - 34px) + 17px); background: var(--ink); }
+.chapter-cursor { position: absolute; top: 0; left: calc(var(--read, 0) * (100% - 34px)); width: 34px; height: 15px; }
+.chapter-cursor img { width: 34px; height: 15px; }
+.no-js .chapter-track { display: none; }
+
+/* Commands copy with one press, like the install dialog on the homepage */
+.code { position: relative; }
+.code pre { margin: 0; padding-right: 104px; }
+.copy-btn { position: absolute; top: 14px; right: 14px; min-height: 36px; padding: 0 16px; border: 0; border-radius: var(--pill); background: #ffffff1f; color: var(--paper); font: 500 13px/1 var(--text); cursor: pointer; transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease); }
+.copy-btn:active { transform: scale(.96); }
+.copy-btn[data-done] { background: var(--accent); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .copy-btn:hover { background: var(--accent); color: var(--ink); } }
+.copy-btn:focus-visible { outline-color: var(--accent); }
 @media(max-width: 820px) {
   .intro, .chapter, .related { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .intro h1 { font-size: clamp(2.75rem, 9vw, 5rem); }
@@ -50,12 +73,16 @@
   .sample .feature { margin-top: 36px; }
   .sample:has(.sample-actions) .feature { min-height: 0; }
   .sample:has(.sample-actions) .detail { min-height: 0; }
+  .chapter-head { position: static; }
+  .chapter-track { display: none; }
 }
 @media(max-width: 550px) {
   .copy :is(th,td) { font-size: .92rem; padding: 12px 8px 12px 0; }
   .copy th:first-child { width: 31%; }
   .sample { padding: 26px 22px; }
   .copy pre { padding: 18px; }
+  .code pre { padding-right: 18px; padding-top: 58px; }
+  .copy-btn { top: 12px; right: 12px; min-height: 34px; padding: 0 14px; }
   #results table, #results tbody { display: block; }
   #results thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); }
   #results tbody tr { display: flex; flex-wrap: wrap; gap: 4px 15px; padding: 16px 0; border-bottom: 1px solid #0d2a1c25; }
