@@ -46,6 +46,10 @@ test("every guide is linked in HTML, has a unique title and resolves internal li
     for (const match of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
       const link = new URL(match[1], origin + path);
       if (link.origin !== origin) continue;
+      if (/\.[a-z]+$/.test(link.pathname)) {
+        assert.ok(site(link.pathname.slice(1)), path + " links to missing file " + link.href);
+        continue;
+      }
       const target = pagesByPath.get(link.pathname);
       assert.ok(target, path + " links to missing page " + link.href);
       if (link.hash) assert.ok(target.includes('id="' + link.hash.slice(1) + '"'), link.href);

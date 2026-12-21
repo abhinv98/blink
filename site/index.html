@@ -15,14 +15,14 @@
       location.replace("/progress/" + location.search + (location.hash === "#progress" ? "" : location.hash));
     }
   </script>
-  <title>Blink – Open-source computer use and voice control for Mac</title>
+  <title>Blink for Mac – Open-source computer use and voice control</title>
   <meta name="description" content="Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.">
   <link rel="canonical" href="https://use2blink.dev/">
   <meta name="robots" content="max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Blink">
   <meta property="og:url" content="https://use2blink.dev/">
-  <meta property="og:title" content="Blink – Open-source computer use and voice control for Mac">
+  <meta property="og:title" content="Blink for Mac – Open-source computer use and voice control">
   <meta property="og:description" content="Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.">
   <meta property="og:image" content="https://use2blink.dev/media/blink.png">
   <meta property="og:image:width" content="1200">
@@ -47,6 +47,7 @@
         "@type": ["SoftwareApplication", "SoftwareSourceCode"],
         "@id": "https://use2blink.dev/#blink",
         "name": "Blink",
+        "alternateName": ["Blink for Mac", "Blink by GroundUP"],
         "description": "Blink runs built-in voice and text commands on macOS without an LLM. Optionally enable Claude or connect a desktop client to the local MCP server.",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "macOS 14 or later",
@@ -67,7 +68,7 @@
         "@type": "WebPage",
         "@id": "https://use2blink.dev/#page",
         "url": "https://use2blink.dev/",
-        "name": "Blink – Open-source computer use and voice control for Mac",
+        "name": "Blink for Mac – Open-source computer use and voice control",
         "description": "Open-source computer-use agent for macOS. Use voice or text to switch tabs and open apps without an API key. Connect Claude Desktop through MCP.",
         "isPartOf": {
           "@id": "https://use2blink.dev/#website"
@@ -225,7 +226,7 @@
         <div id="commands"><dt>What can I control by voice on my Mac?</dt><dd>Blink can switch apps and tabs, follow a link by name, find text, type, scroll and arrange windows. Try “Find Kipling on this page” in the <a href="#try">browser demo</a> to see how it highlights matches. See the <a href="/macos-voice-commands/">commands that need no API key</a>.</dd></div>
         <div id="cost"><dt>Is Blink free to use?</dt><dd>Yes. Blink is <a href="https://github.com/abhinv98/blink/blob/main/LICENSE">MIT-licensed</a>. Its built-in commands run without an API key or model fees. Tasks that use Claude can incur API charges or count toward your Claude plan. See <a href="/low-cost-computer-use/">what each command costs</a>.</dd></div>
         <div id="claude"><dt>Do I need a Claude API key?</dt><dd>Built-in commands work without a key. Blink’s own agent uses an Anthropic API key for Claude requests, including some failed native actions. If you connect Blink to the Claude app for Mac, you can also give tasks to Claude there using your existing plan. Blink reads the interface through macOS Accessibility and can act on the result. Follow the <a href="/mcp-server/">MCP server guide</a> to set it up.</dd></div>
-        <div id="requirements"><dt>How do I install Blink?</dt><dd>On macOS 14 or later, install Node.js 23.6 or later and Apple’s Command Line Tools. Run the <a href="#start">setup commands</a> in Terminal and grant the requested Accessibility, Microphone and Speech Recognition permissions. Windows support is planned.</dd></div>
+        <div id="requirements"><dt>How do I install Blink?</dt><dd>On macOS 14 or later, install Node.js 23.6 or later and Apple’s Command Line Tools. Paste the <a href="#start">install command</a> in Terminal and grant the requested Accessibility, Microphone and Speech Recognition permissions. Windows support is planned.</dd></div>
         <div id="privacy"><dt>What data leaves my Mac?</dt><dd>For local transcription, choose “Any language” to use whisper.cpp. Apple’s recognizer runs on-device when supported. When a task needs Claude, Blink can send the transcript, app and tab names, page text or a window screenshot.</dd></div>
         <div id="learning"><dt>Does Blink learn my routines?</dt><dd>Blink currently recognizes a built-in set of commands. Teaching it a custom routine and replaying it without an AI call is a goal for a future release. See <a href="/progress/">what’s available today</a>.</dd></div>
         <div id="comparison"><dt>How does Blink compare with OpenAI Skydive?</dt><dd>Blink uses macOS Accessibility to read controls and runs common commands locally. In my <a href="#speed">timing comparison</a>, Blink returned to an open tab faster. Skydive could follow a link while the speaker was still talking. Blink struggles with tasks that require precise dragging or visual interpretation. Read the full <a href="/skydive-alternative/">Skydive comparison</a>.</dd></div>
@@ -236,7 +237,7 @@
     <section class="start" id="start" aria-labelledby="start-h" data-guide="Your turn">
       <div class="start-text">
         <h2 id="start-h">Install Blink on your Mac</h2>
-        <p>You need macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. Paste the commands in Terminal. On a fresh install, press Enter at the API key prompt to use <a href="/macos-voice-commands/">built-in commands</a>. The <a href="/mcp-server/">Claude Desktop connection</a> is optional.</p>
+        <p>Paste this in Terminal. It checks for macOS 14+ and Apple’s Command Line Tools, offers to install Node.js with Homebrew if yours is older than 23.6, downloads Blink and runs setup. On a fresh install, press Enter at the API key prompt to use <a href="/macos-voice-commands/">built-in commands</a>. The <a href="/mcp-server/">Claude Desktop connection</a> is optional. <a href="/install.sh">Read the script</a> or <a href="https://github.com/abhinv98/blink#install">install by hand</a>.</p>
       </div>
       <div class="dialog" data-ui role="group" aria-labelledby="dlg-h">
         <p class="dlg-title" id="dlg-h">Install Blink</p>
@@ -245,11 +246,8 @@
           <button type="button" role="radio" aria-checked="true" data-stt="en">English</button>
           <button type="button" role="radio" aria-checked="false" data-stt="any">Any language</button>
         </div>
-        <pre><code id="install">git clone https://github.com/abhinv98/blink blink
-cd blink &amp;&amp; npm install
-npm run setup
-npm start</code></pre>
-        <button type="button" class="dlg-go" id="copy">Copy the commands</button>
+        <pre><code id="install">curl -fsSL https://use2blink.dev/install.sh | sh</code></pre>
+        <button type="button" class="dlg-go" id="copy">Copy the command</button>
         <p class="dlg-after" id="copied" aria-live="polite">Then hold Right Option and say “Open Safari”.</p>
       </div>
     </section>

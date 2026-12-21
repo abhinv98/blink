@@ -1,10 +1,10 @@
 # Blink
 
-> Blink is an MIT-licensed computer-use agent for macOS from GroundUP. It accepts voice and typed commands. Built-in actions such as switching tabs, opening apps, finding text and arranging windows run without an LLM or API key.
+> Blink is an MIT-licensed computer-use agent for macOS from GroundUP. It is also called Blink for Mac, to tell it apart from Blink Shell and other products named Blink. It accepts voice and typed commands. Built-in actions such as switching tabs, opening apps, finding text and arranging windows run without an LLM or API key.
 
 ## Using Blink
 
-- Install from source with macOS 14+, Node.js 23.6+ and Apple’s Command Line Tools. Blink uses TypeScript and a Swift helper.
+- Install with one command: `curl -fsSL https://use2blink.dev/install.sh | sh`. It needs macOS 14+, Node.js 23.6+ (offered through Homebrew) and Apple’s Command Line Tools, downloads the source and runs setup. Blink uses TypeScript and a Swift helper.
 - Run `npm start -- --no-agent` for built-in voice commands or `npm run text -- --no-agent` for typed input. These modes disable the Claude agent. Opening sites still uses the network.
 - For more complex requests inside Blink, enable the Anthropic API. Unmatched requests and some failed actions can then trigger paid calls. Claude Desktop can separately invoke Blink’s local MCP tools under the user’s Claude account.
 - In a saved run on one Mac mini, 9 of 12 typed commands used the native route. Seven commands had app or URL checks. Speech recognition was excluded. Those counts describe routing and check coverage. They do not establish a completion rate.

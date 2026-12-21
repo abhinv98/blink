@@ -173,13 +173,14 @@ function count(el) {
   const safe = () => (folder.value.trim().replace(/[^\w.\-~/]/g, "") || "blink");
   const render = () => {
     const f = safe();
-    code.textContent = `git clone https://github.com/abhinv98/blink ${f}\ncd ${f} && npm install\nnpm run setup${any ? "    # choose “Any language”" : ""}\nnpm start`;
+    const dir = f === "blink" ? "" : `BLINK_DIR=${f} `;
+    code.textContent = `curl -fsSL https://use2blink.dev/install.sh | ${dir}sh${any ? "\n# then choose “Any language” in setup" : ""}`;
   };
   seg.forEach((s) => s.addEventListener("click", () => { any = s.dataset.stt === "any"; seg.forEach((x) => x.setAttribute("aria-checked", String(x === s))); render(); }));
   folder.addEventListener("input", render);
   document.getElementById("copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(code.textContent.replace(/ +# .*$/m, "")); done.textContent = "Copied. Paste them in Terminal, then hold Right Option and say “Open Safari”."; }
-    catch { done.textContent = "Select the commands above and copy them."; }
+    try { await navigator.clipboard.writeText(code.textContent.replace(/\s*# .*$/gm, "")); done.textContent = "Copied. Paste it in Terminal, then hold Right Option and say “Open Safari”."; }
+    catch { done.textContent = "Select the command above and copy it."; }
   });
   render();
 })();
