@@ -2,9 +2,26 @@
 // isn't one; and whisper consulted only when the live words aren't a command.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { correct, intentOf, choose } from "../src/hearing.ts";
 
-test("near misses from the owner's recordings become the command", () => {
+// Chrome profiles are read from the home folder; a fixed set of five makes "profile five" mean the same on any Mac.
+function withFiveChromeProfiles(t: { after(fn: () => void): void }) {
+  const home = mkdtempSync(path.join(tmpdir(), "blink-hearing-"));
+  const dir = path.join(home, "Library", "Application Support", "Google", "Chrome");
+  mkdirSync(dir, { recursive: true });
+  const order = ["Default", "Profile 1", "Profile 2", "Profile 3", "Profile 4"];
+  const info_cache = Object.fromEntries(order.map((d, i) => [d, { name: `Person ${i + 1}`, user_name: "" }]));
+  writeFileSync(path.join(dir, "Local State"), JSON.stringify({ profile: { profiles_order: order, info_cache } }));
+  const realHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { process.env.HOME = realHome; rmSync(home, { recursive: true, force: true }); });
+}
+
+test("near misses from the owner's recordings become the command", (t) => {
+  withFiveChromeProfiles(t);
   assert.equal(correct("Make a text figure please").text, "make the text bigger");
   assert.equal(correct("Get rid of the stab").text, "get rid of this tab");
   assert.equal(correct("Quirt VS Code").text, "quit vs code");
