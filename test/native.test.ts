@@ -74,7 +74,7 @@ test("native socket carries ready, requests, replies, and desktop input without 
 });
 
 test("app mode requires a socket instead of trying to spawn blinkd", () => {
-  const env = { ...process.env, BLINK_APP: "1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, BLINK_APP: "1" };
   delete env.BLINK_NATIVE_SOCKET;
   const script = `const { Native } = await import(${JSON.stringify(NATIVE_URL)});
     try { new Native(); console.log("no error"); } catch (err) { console.log(String(err)); }`;

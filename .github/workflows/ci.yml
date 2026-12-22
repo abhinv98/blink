@@ -1,0 +1,42 @@
+# Checks every push and pull request on a macOS runner, with no API keys and no paid requests: the tests use local
+# stand-in servers, and tests that need Ollama or the Codex CLI skip themselves when those aren't installed.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: Node ${{ matrix.node }} on macOS
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    env:
+      BLINK_USAGE_LEDGER: "off"
+      BLINK_KEYCHAIN: "off"
+      BLINK_RETRY_DELAY_MS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the secret scan reads every commit
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Scan for credentials (files and history)
+        run: node scripts/scan-secrets.js && node scripts/scan-secrets.js --history
+      - run: npm run typecheck
+      - name: Build the native helper
+        run: sh scripts/build-native.sh
+      - run: npm test
+      - name: Dependency audit
+        run: npm audit --audit-level=high --omit=dev

@@ -16,17 +16,19 @@ I built Blink because switching tabs shouldn't require a model. The goal is to k
 
 ## What it does
 
-- Push-to-talk (Right Option by default). Choose Apple speech recognition for a single language or local whisper.cpp for automatic language detection.
-- Instant commands with no model call: switch tabs and apps, open sites, search, find on page, press a link or button by its name, scroll, zoom, type, shortcuts, put apps side by side, bring windows back. See the [recorded timings](https://use2blink.dev/benchmarks/) for individual examples.
-- With an API key, other requests and some failed native actions can go to Claude (Haiku for quick jobs, Sonnet for planning, writing and pictures), using Accessibility to read the page, press controls, fill fields and switch tabs. Blink can also run AppleScript. When a page has no accessibility tree (games, canvases, captchas), it looks at the window and uses the mouse.
+- Push-to-talk (Right Option by default). Speech is recognised on your Mac: Apple's recogniser for one language, or whisper.cpp for any language, detected by itself. Blink replies in the language you spoke.
+- Instant commands with no model call: switch tabs and apps, open sites, search, find on page, press a link or button by its name, scroll, zoom, type, shortcuts, put apps side by side, bring windows back. Usually 10 to 300 ms.
+- Everything else goes to the smallest model that can do it, chosen by rules rather than by another model: a quick model for simple commands, a reasoning model for planning, writing and summaries, and a model that can see only when a page has no accessibility tree (games, canvases, captchas). Six modes decide which may be used, from Native and Local Only to Performance. See [docs/providers.md](docs/providers.md).
+- No key needed: with Ollama and a small model installed, Blink runs entirely on your Mac. Paid models never take over silently; Blink asks first unless you chose automatic fallback, and stays within per-command, daily and monthly limits.
 - Two or three jobs at once: "in Chrome do this, and at the same time in Opera GX do that". Each app gets its own helper, side by side.
 - An island at the top of the screen shows what it heard and its answer. It draws on the screen in ink: boxes around what it finds, arrows, notes written by hand, speech bubbles.
 - A sketched tour the first time it starts. Say "pause", "resume" or "stop" at any point; "show me the tutorial" plays it again.
-- Connect Claude Desktop to Blink's local MCP tools during setup. Claude can request window text, inspect screenshots and interact with the Mac.
+- Works with the ChatGPT desktop app, Codex and the Claude app. `blink connect chatgpt` or `blink connect claude` (or setup) adds Blink's tools to them: you give ChatGPT or Claude a task, it runs on your plan, and Blink does it on screen by reading windows as text, so it uses less of your limits than screenshots would.
+- An emergency stop: Ctrl+Option+Escape, from any app, stops the current model, its helpers, queued steps and the rest of a native command. Saying "stop" does the same.
 - Asks before recognized sends, deletions and quits. Detected payments stay manual. Asks which Chrome profile to use when you have several.
 - Includes checks for terminal input, private apps and locked screens. Read the [safety limits](#before-blink-acts) before enabling control.
 - Light on the Mac: reuses open tabs and windows, closes idle helpers, starts fresh conversations instead of resending old ones, and backs off when memory or disk runs low.
-- Logs every request with a timing breakdown; `npm run watch` shows a live dashboard.
+- Logs every request with a timing breakdown, provider, tokens and cost; `npm run watch` shows a live dashboard and `blink usage` totals spending.
 
 ## Speed and cost
 
@@ -45,7 +47,7 @@ The [Skydive comparison](docs/benchmark.md) pairs similar actions from a recorde
 
 ## Install
 
-You need macOS 14 or later, [Node.js 23.6+](https://nodejs.org) and Apple’s Command Line Tools (`xcode-select --install`). For multilingual speech, setup uses [Homebrew](https://brew.sh) to install whisper.cpp.
+You need macOS 14 or newer, [Node 24.2+](https://nodejs.org) and Apple's command line tools (`xcode-select --install`). For commands that need a model, add one of: [Ollama](https://ollama.com/download) with a small model (free, local), an API key from a provider you like, or the ChatGPT or Claude app. Without any of them, the instant commands still work. For "any language" speech you also need [Homebrew](https://brew.sh); setup installs whisper.cpp with it.
 
 ```sh
 git clone https://github.com/abhinv98/blink && cd blink
@@ -54,21 +56,53 @@ npm run setup
 npm start
 ```
 
-**Start with no API key.** On a fresh install, press Enter at the key prompt. Setup builds the Swift helper, offers the Claude Desktop connection if installed and asks about speech, models and app restrictions. Choosing “Any language” downloads a speech model. Run setup again to change your choices. Settings live in `~/.blink/config.json`.
+`npm run setup` builds the native helper, then asks how Blink should think:
 
-To keep the Claude agent off even with a saved key, run `npm start -- --no-agent`. To try typed built-in commands without the microphone, run `npm run text -- --no-agent`. Try `Open Safari`, then `Zoom in`. Use Ctrl+C to exit.
+```
+How would you like Blink to think?
+  [1] Local AI with Ollama — no API fees, nothing leaves your Mac
+  [2] Claude
+  [3] OpenAI
+  [4] Gemini
+  [5] DeepSeek
+  [6] OpenRouter
+  [7] Groq
+  [8] LM Studio — local
+  [9] Custom provider (any OpenAI-compatible endpoint)
+  [10] Native commands only — no model, no key
+```
 
-For complex requests directly in Blink, add an [Anthropic API key](https://platform.claude.com/settings/keys) during setup. Blink stores it in macOS Keychain.
+It lists the models you have (and, for Ollama, which fit your Mac's memory and disk, downloading one only if you say so), checks your key without spending anything and keeps it in the Keychain, tests tool calling, then asks for a mode, paid fallback, spending limits, whether cloud models may see screenshots, the emergency stop shortcut, the ChatGPT and Claude apps, how you want to talk to Blink and which apps are off limits. Run it again whenever you want to change something. Settings live in `~/.blink/config.json`.
+
+`npm link` installs the `blink` command for single changes without setup (`npm run blink -- <command>` works without installing):
+
+```sh
+blink doctor                  # check everything, and which model each kind of task would use
+blink providers               # keys and reachability
+blink models ollama           # installed models, what they can do, and what fits this Mac
+blink mode local              # native | local | economy | balanced | performance | custom
+blink config set BLINK_BUDGET_DAY_USD 1
+blink keys set openai
+blink usage                   # tokens, calls and spending, local and cloud
+blink connect chatgpt         # let ChatGPT and Codex use Blink's tools
+```
+
+v0.2 setups with a Claude key keep working unchanged: Haiku for quick commands, Sonnet when needed.
 
 The first time you start Blink, macOS asks your terminal app for Accessibility, Microphone and Speech Recognition. Allow all three in System Settings > Privacy & Security, then start Blink again. The sketched tour follows.
 
-For manual setup, back up `~/Library/Application Support/Claude/claude_desktop_config.json`, merge the Blink entry below into your existing servers and replace the example paths. Reopen Claude Desktop and grant it Accessibility permission when prompted.
+Using your ChatGPT plan: `blink connect chatgpt` adds Blink to `~/.codex/config.toml`, which the ChatGPT desktop app, the Codex CLI and the Codex IDE extension share. In ChatGPT, open Settings → MCP servers and select Restart, then ask ChatGPT for anything on your Mac (allow ChatGPT in Accessibility the first time). To add it by hand, use Settings → MCP servers → Add server, STDIO, command `node` with argument `/path/to/blink/src/mcp.ts`.
+
+Using your Claude plan: `blink connect claude` does the same for the Claude app. By hand, add this to `~/Library/Application Support/Claude/claude_desktop_config.json` and reopen Claude:
+
+To try typed built-in commands without the microphone, run `npm run text -- --no-agent`. Try `Open Safari`, then `Zoom in`. Use Ctrl+C to exit.
+
 
 ```json
 { "mcpServers": { "blink": { "command": "/absolute/path/to/node", "args": ["/path/to/blink/src/mcp.ts"] } } }
 ```
 
-The MCP connection lets Claude Desktop call Blink. It does not supply an API key to Blink’s own voice agent. See [MCP setup, tool reference and troubleshooting](https://use2blink.dev/mcp-server/).
+Why spoken commands to Blink itself don't use your ChatGPT or Claude subscription: those plans work inside OpenAI's and Anthropic's own apps. Anthropic doesn't allow third-party apps to sign in with a Claude.ai account, and Blink has no supported way to use ChatGPT plan limits either, so its own commands use a local model or an API key. The apps themselves can drive Blink's tools, as above.
 
 ## Desktop app test build
 
@@ -87,30 +121,38 @@ Packaged settings and models live in `~/Library/Application Support/Blink`; logs
 
 ## What leaves your Mac
 
-Choose whisper.cpp for local speech recognition. Apple speech recognition runs on-device when supported. Built-in actions need no LLM inference, but opening a website still contacts that site. With Claude enabled, Blink can send command text, app names, tab titles, page or window text and window screenshots. An MCP client may send tool results to its own model. Local request logs in `logs/audit.jsonl` can contain sensitive text. Review them before sharing.
+Your voice stays on the Mac when macOS has an on-device speech model for your language, or with whisper.cpp; in Local Only, Blink won't listen otherwise. Instant commands send nothing anywhere, and in Local Only mode nothing goes to a cloud model at all. When a command needs a cloud model, Blink sends the words plus what the model needs to act: the front app, open tab titles, and the text of the current page or window when relevant. Window screenshots go to a cloud model only if you allowed it in setup. Keys stay in the Keychain. Details: [docs/privacy.md](docs/privacy.md).
 
 ## How it works
 
 ```
-mic -> blinkd (Swift): speech, overlay, Accessibility, mouse
+mic -> blinkd (Swift): speech, overlay, Accessibility, mouse, the final safety check
            |  your words (or a recording -> whisper.cpp, any language)
            v
-      node orchestrator -> instant commands (no model)
+      node orchestrator -> level 0: instant commands (no model)
            |
-           +-> Claude session kept warm (Agent SDK) -> steps -> blinkd
-           +-> helper sessions, one per app, for jobs done at the same time
+           +-> router (rules, no model): mode, kind of task, memory, privacy, budget, provider health
+           +-> Claude: one session (Agent SDK) ────────┐
+           +-> Ollama, LM Studio, OpenAI, Gemini,      ├─> the same tools and checks -> blinkd
+               DeepSeek, OpenRouter, Groq, custom ─────┘
+           +-> helpers, one per app, for jobs done at the same time
 ```
 
-- `native/blinkd.swift`: speech, the overlay window and every action, in one small process.
-- `src/fastpath.ts`: the instant commands. `src/agent.ts`: the Claude session and its tools. `src/main.ts`: routing, timings, the audit log.
-- `src/mcp.ts`: Blink's tools as an MCP server for the Claude app.
+- `native/blinkd.swift`: speech, the overlay window and every action, in one small process. `native/ActionPolicy.swift`: which actions need a yes and which stay manual. `native/StopKey.swift`: the emergency stop shortcut.
+- `src/fastpath.ts`, `src/fastrun.ts`: the instant commands. `src/main.ts`: routing, timings, the audit log. `src/orchestrate.ts`: one request from the first model to at most one fallback.
+- `src/policy.ts`: the checks every route shares. `src/task.ts`: one record per request, so nothing runs twice. `src/verify.ts`: reading the Mac back after acting. `src/intent.ts`: small local models translating a command into known steps. `src/netguard.ts`: Local Only's network guard.
+- `src/providers/`: one adapter per kind of API, capabilities, the router, prices, limits and the usage ledger. `src/intelligence.ts`: settings to routes and engines.
+- `src/agent.ts`: Blink's tools and the Claude engine. `src/loop-agent.ts`: the engine for every other provider. `src/tools.ts`: tool definitions and validation shared by both.
+- `src/mcp.ts`: Blink's tools as an MCP server for ChatGPT, Codex and the Claude app. `src/cli.ts`: the `blink` command. `src/setup.ts`: setup.
 - `src/whisper.ts`: any-language speech. `src/tutorial.ts`: the first-run tour. `src/handwriting-core.ts`: pen strokes for writing on screen and for handwriting with the mouse.
 - `ui/`: the desktop app and what Blink draws (the island, ink sketches, highlight boxes). Small React pages using the Dynamic Island and halo from [cult-ui](https://cult-ui.com), built into `native/desktop.html` and `native/overlay.html` with `npm run build:ui`.
 - `site/`: the website.
 
 ## Before Blink acts
 
-After updating an existing checkout, run `npm run build:native` and restart Blink and any MCP clients. Blink refuses to start with the old helper.
+After updating an existing checkout, run `npm run build:native` and restart Blink and any MCP clients. Blink refuses to start with a helper older than v0.2, and works without the emergency stop shortcut with a v0.2 helper.
+
+Every provider's actions go through the same checks: arguments are validated before anything runs, a tool call whose arguments didn't arrive complete is never executed, and nothing is retried automatically after a stop, a refusal, an approved action or an action that timed out.
 
 The native helper checks controls just before a key or button press. A plain Return in a recognized search field goes through. A possible send, deletion, submission, window close or quit asks for a fresh **yes**. Say or type it within 60 seconds. A changed target, a different answer, or a timeout stops the action. Detected payment actions stay manual. The MCP server has no direct confirmation channel, so it leaves these steps to you.
 
@@ -120,15 +162,16 @@ Checks use macOS accessibility metadata and English labels. A custom control, an
 
 - macOS only for now. A Windows version is in the works.
 - Fine visual puzzles are hard for it (in our runs it got stuck on neal.fun's rotation and nested stop-sign levels), and so are drag-heavy apps.
-- It can mishear. Watch the island, say "stop", or press Ctrl+C in the terminal.
+- It can mishear. Watch the island, say "stop", press Ctrl+Option+Escape, or press Ctrl+C in the terminal.
+- Small local models are much weaker than cloud models. On the 8 GB test Mac, qwen3:0.6b passed 31% of the simulated tasks that needed a model, and 1 of 15 multi-step workflows ([results](docs/provider-benchmark.md)). Larger local models and cloud models haven't been measured yet.
 - Shell commands stay off unless you turn them on in setup.
 - It's early. Please open an issue when something breaks.
 
 ## Development
 
-`npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
+`npm test` runs the tests. `BLINK_DEBUG=1 npm start` prints a millisecond timeline for every command. `BLINK_DRY=1` plans and logs everything but does nothing. `npm run bench:providers` compares providers on 123 tasks in three suites against a simulated desktop (no paid requests unless you add `--allow-paid`; see [docs/provider-benchmark.md](docs/provider-benchmark.md)). `npm run bench:parity` replays the Skydive comparison; `node bench/webvoyager.ts` runs the WebVoyager subset (both take over Chrome for a while).
 
-Use `npm run report` to see which route hit the first execution failure in each request. The audit records deterministic, Haiku, Sonnet or custom model routes and keeps earlier attempts when a fallback runs. Safety stops are separate. The parity benchmark flags failed outcome checks even when every tool returned success. A wrong but successful click still needs an independent check or human review to identify the exact step.
+Use `npm run report` to see which route hit the first execution failure in each request, and each provider's requests, tokens and costs. The audit records the provider, model, kind of task and every attempt when a fallback runs. Safety stops are separate. The parity benchmark flags failed outcome checks even when every tool returned success. A wrong but successful click still needs an independent check or human review to identify the exact step.
 
 ### Updating the public tracker
 

@@ -1,5 +1,6 @@
 // "Any language" speech: whisper.cpp's server, kept running with a multilingual model loaded, detects the language of
 // each push-to-talk recording and transcribes it on the Mac. Nothing leaves the machine.
+import { envWithout } from "./providers/keys.ts";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
@@ -31,16 +32,18 @@ async function availablePort(): Promise<number> {
 }
 
 // Starts the server and waits until it answers (loading the model takes a few seconds once).
-export async function startWhisper(): Promise<string | null> {
+export async function startWhisper(o: { port?: number; language?: string } = {}): Promise<string | null> {
   const bin = whisperBinary();
   if (!bin) return "whisper-server isn't installed (brew install whisper-cpp)";
   if (!existsSync(WHISPER_MODEL)) return `the speech model is missing (${WHISPER_MODEL}); run npm run setup`;
   stopWhisper();
-  if (DYNAMIC_PORT) {
+  if (o.port) port = o.port;
+  else if (DYNAMIC_PORT) {
     try { port = await availablePort(); }
     catch { return "couldn't find a free loopback port for whisper-server"; }
   }
-  server = spawn(bin, ["-m", WHISPER_MODEL, "-l", "auto", "--port", String(port), "-t", "4", "-nt"], { stdio: "ignore" });
+  // o.language: a fixed language ("en") skips detection; "auto" detects it on every recording.
+  server = spawn(bin, ["-m", WHISPER_MODEL, "-l", o.language ?? "auto", "--port", String(port), "-t", "4", "-nt"], { stdio: "ignore", env: envWithout() });
   server.on("error", () => {}); // the readiness check below reports startup failure
   process.once("exit", killOnExit);
   for (let i = 0; i < 100; i++) {
@@ -58,12 +61,14 @@ export function stopWhisper() {
 }
 
 // One recording in, the words and their language out. Whisper's markers for silence ("[BLANK_AUDIO]") are dropped.
-export async function transcribe(wav: string): Promise<{ text: string; language?: string }> {
+// prompt: words to expect (names), which whisper favours when it isn't sure.
+export async function transcribe(wav: string, o: { port?: number; prompt?: string } = {}): Promise<{ text: string; language?: string }> {
   const form = new FormData();
   form.append("file", new Blob([readFileSync(wav)], { type: "audio/wav" }), "speech.wav");
   form.append("response_format", "verbose_json");
   form.append("temperature", "0");
-  const r = await fetch(`http://127.0.0.1:${port}/inference`, { method: "POST", body: form });
+  if (o.prompt) form.append("prompt", o.prompt);
+  const r = await fetch(`http://127.0.0.1:${o.port ?? port}/inference`, { method: "POST", body: form });
   const j = (await r.json()) as { text?: string; language?: string };
   const text = (j.text ?? "").replace(/\[[A-Z_ ]+\]|\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
   return { text, language: j.language };

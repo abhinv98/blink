@@ -17,5 +17,5 @@ export const CONFIG_FILE = writablePath("config.json");
 export const LEGACY_CONFIG_FILE = path.join(homedir(), ".blink", "config.json");
 export const AUDIT_LOG = APP_MODE
   ? path.join(homedir(), "Library", "Logs", "Blink", "audit.jsonl")
-  : path.join("logs", "audit.jsonl");
+  : path.join(RESOURCES_ROOT, "logs", "audit.jsonl"); // the Blink folder, wherever Blink is started from
 export const NATIVE_SOCKET = process.env.BLINK_NATIVE_SOCKET;

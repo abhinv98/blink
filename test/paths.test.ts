@@ -30,7 +30,8 @@ test("development paths retain the legacy layout", () => {
   assert.equal(p.canvas, path.join(ROOT, "native", "canvas.html"));
   assert.equal(p.home, path.join(homedir(), ".blink"));
   assert.equal(p.config, path.join(homedir(), ".blink", "config.json"));
-  assert.equal(p.log, path.join("logs", "audit.jsonl"));
+  // The audit log lives in the Blink folder, not wherever Blink was started from.
+  assert.equal(p.log, path.join(ROOT, "logs", "audit.jsonl"));
 });
 
 test("app mode separates bundled resources, writable state, and logs", () => {

@@ -24,6 +24,10 @@ export async function checkedCall(request: Request, cmd: string, args: Record<st
   const retry = await request(cmd, { ...args, approval: challenge });
   if (!retry.ok) {
     await request("cancel_approval", { token: challenge });
+    // The approved action timed out: it may have happened (the send went through, say). Say so, and keep it uncertain
+    // so nothing repeats it.
+    if ((retry as Reply).uncertain) return { id: retry.id, ok: false, ms: first.ms + retry.ms, waitMs, safety: "blocked", uncertain: true,
+      error: `${cmd} timed out after you approved it and may have happened. Blink stopped so it isn't repeated: check the screen.` };
     return { id: retry.id, ok: false, ms: first.ms + retry.ms, waitMs, safety: "blocked", error: retry.safety === "confirm" ? "Approval failed" : retry.error ?? "Approval failed" };
   }
   return { ...retry, ms: first.ms + retry.ms, waitMs, safety: "approved" };

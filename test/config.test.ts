@@ -57,8 +57,10 @@ test("app mode skips CWD .env and falls back to legacy config without overriding
   assert.equal(primary.fromDotenv, undefined);
   assert.equal(primary.legacyOnly, undefined);
 
+  // A checkout reads only the .env next to package.json, never one in the folder Blink runs from (another project's
+  // .env may hold its own keys): the folder's .env here is ignored, and the config file applies.
   const dev = loadConfig(cwd, home, { BLINK_HOME: writable, FROM_ENV: "environment" });
-  assert.equal(dev.mode, "always");
+  assert.equal(dev.mode, "ptt");
   assert.equal(dev.fromEnv, "environment");
-  assert.equal(dev.fromDotenv, "dotenv");
+  assert.equal(dev.fromDotenv, undefined);
 });

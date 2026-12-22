@@ -102,3 +102,20 @@ test("side by side: spoken app names and a misheard profile name", () => {
   assert.equal(closestProfile("the yati one", profiles)?.dir, "Profile 54");
   assert.equal(closestProfile("whatever", profiles), undefined);
 });
+
+test("multi-step commands go to a model instead of a wrong instant action", () => {
+  assert.equal(step("search youtube for lofi beats")?.args?.url, "https://www.youtube.com/results?search_query=lofi%20beats");
+  assert.equal(fastPlan("open a new tab and go to github.com"), null, "was open_url anewtabandgotogithub.com");
+  assert.equal(fastPlan("search the web for mowgli and open the wikipedia result"), null);
+  assert.equal(fastPlan("open a new tab, go to example.com and open the pricing link"), null);
+  assert.equal(step("search for salt and pepper chips")?.args?.url, "https://www.google.com/search?q=salt%20and%20pepper%20chips");
+  assert.deepEqual(step("open the terms and conditions link"), { cmd: "press_text", args: { query: "terms and conditions" } });
+  assert.deepEqual(step("go to example. com"), { cmd: "open_url", args: { url: "example.com" } });
+});
+
+test("'the calculator app' opens Calculator without a model", () => {
+  assert.deepEqual(step("launch the calculator app for me please"), { cmd: "open_app", args: { name: "calculator" } });
+  assert.deepEqual(step("open the notes application"), { cmd: "open_app", args: { name: "notes" } });
+  assert.equal(fastPlan("open a fresh window"), null, "not an app called 'a fresh window'");
+  assert.equal(fastPlan("open my latest email"), null);
+});
