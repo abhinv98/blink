@@ -26,6 +26,7 @@ required_files=(
   "Contents/Info.plist"
   "Contents/MacOS/Blink"
   "Contents/MacOS/whisper-server"
+  "Contents/MacOS/voicelab"
   "Contents/Resources/assets/overlay.html"
   "Contents/Resources/assets/desktop.html"
   "Contents/Resources/native/canvas.html"
@@ -50,6 +51,7 @@ for relative in "${required_files[@]}"; do
 done
 [[ -x "$CONTENTS/MacOS/Blink" ]] || fail "Blink is not executable"
 [[ -x "$CONTENTS/MacOS/whisper-server" ]] || fail "whisper-server is not executable"
+[[ -x "$CONTENTS/MacOS/voicelab" ]] || fail "voicelab is not executable"
 [[ -x "$NODE" ]] || fail "bundled Node is not executable"
 
 plutil -lint "$CONTENTS/Info.plist" >/dev/null || fail "Info.plist syntax is invalid"
@@ -63,7 +65,7 @@ plutil -lint "$CONTENTS/Info.plist" >/dev/null || fail "Info.plist syntax is inv
 cmp -s "$ROOT/package.json" "$ORCHESTRATOR/package.json" || fail "staged package.json differs from checkout"
 cmp -s "$ROOT/package-lock.json" "$ORCHESTRATOR/package-lock.json" || fail "staged package-lock.json differs from checkout"
 cmp -s "$ROOT/native/canvas.html" "$RESOURCES/native/canvas.html" || fail "staged canvas.html differs from checkout"
-[[ "$("$NODE" --version)" == "v23.11.1" ]] || fail "bundled Node is not v23.11.1"
+[[ "$("$NODE" --version)" == "v26.15.1" ]] || fail "bundled Node is not v26.15.1"
 [[ "$("$NODE" -p 'process.arch')" == "arm64" ]] || fail "bundled Node does not report arm64"
 
 SDK_PACKAGES="$ORCHESTRATOR/node_modules/@anthropic-ai"
@@ -115,7 +117,7 @@ while IFS= read -r -d '' binary; do
     codesign --verify --strict --verbose=2 "$binary" || fail "invalid nested signature: $binary"
   fi
 done < <(find "$CONTENTS" -type f -print0)
-(( macho_count >= 4 )) || fail "expected Blink, whisper-server, Node, and the SDK executable"
+(( macho_count >= 5 )) || fail "expected Blink, whisper-server, voicelab, Node, and the SDK executable"
 (( sdk_macho_count >= 1 )) || fail "Claude Agent SDK darwin-arm64 executable is missing"
 codesign --verify --strict --verbose=2 "$APP" || fail "app bundle strict signature verification failed"
 

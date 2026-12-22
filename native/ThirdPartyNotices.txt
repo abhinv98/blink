@@ -9,8 +9,8 @@ SDK's own license and notices remain in its staged node_modules packages.
 Blink
   MIT License; see licenses/Blink-LICENSE.txt.
 
-Node.js 23.11.1 (darwin-arm64)
-  Source: https://nodejs.org/dist/v23.11.1/node-v23.11.1-darwin-arm64.tar.gz
+Node.js 26.15.1 (darwin-arm64)
+  Source: https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz
   Node.js and its bundled dependencies; see licenses/Node-LICENSE.txt.
 
 whisper.cpp 1.9.6

@@ -26,7 +26,7 @@ ask() {
 
 node_ok() {
   command -v node > /dev/null 2>&1 || return 1
-  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 23 || (a === 23 && b >= 6) ? 0 : 1)' 2> /dev/null
+  node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 24 || (a === 24 && b >= 2) ? 0 : 1)' 2> /dev/null
 }
 
 find_brew() {
@@ -55,9 +55,9 @@ main() {
   if ! node_ok; then
     have=$(node -v 2> /dev/null || say "not installed")
     brew=$(find_brew || true)
-    [ -n "$brew" ] || fail "Blink needs Node.js 23.6 or later (found: $have). Install it from https://nodejs.org, then run this command again."
-    ask "Blink needs Node.js 23.6 or later (found: $have). Install it with Homebrew now? [Y/n]" y
-    case $REPLY in [Nn]*) fail "Install Node.js 23.6 or later from https://nodejs.org, then run this command again." ;; esac
+    [ -n "$brew" ] || fail "Blink needs Node.js 24.2 or later (found: $have). Install it from https://nodejs.org, then run this command again."
+    ask "Blink needs Node.js 24.2 or later (found: $have). Install it with Homebrew now? [Y/n]" y
+    case $REPLY in [Nn]*) fail "Install Node.js 24.2 or later from https://nodejs.org, then run this command again." ;; esac
     if "$brew" list node > /dev/null 2>&1; then "$brew" upgrade node; else "$brew" install node; fi
     PATH="$("$brew" --prefix)/bin:$PATH"
     export PATH

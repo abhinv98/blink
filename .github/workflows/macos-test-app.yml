@@ -30,7 +30,7 @@ jobs:
       - name: Use pinned build Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 23.11.1
+          node-version: 26.15.1
 
       - name: Install locked test dependencies
         run: npm ci --no-audit --no-fund

@@ -20,11 +20,11 @@ for command_name in curl shasum tar npm xcrun swiftc cmake codesign hdiutil plut
 done
 [[ -x /usr/libexec/PlistBuddy ]] || { echo "Missing /usr/libexec/PlistBuddy" >&2; exit 1; }
 
-# Node 23.11.1 is the final/current Node 23.x release and satisfies Blink's >=23.6 engine.
-# https://nodejs.org/dist/v23.11.1/node-v23.11.1-darwin-arm64.tar.gz
-# https://nodejs.org/dist/v23.11.1/SHASUMS256.txt
-NODE_VERSION="23.11.1"
-NODE_SHA256="255509d2c4fe8e1d6fefb950ad8db285ed75ba543e18744d83dc139f978e404d"
+# Node 26.15.1 (LTS "Lithium") satisfies Blink's >=24.2 engine (import.meta.main).
+# https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz
+# https://nodejs.org/dist/v26.15.1/SHASUMS256.txt
+NODE_VERSION="26.15.1"
+NODE_SHA256="61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
 
 # Official whisper.cpp release v1.9.6, tag target 96ec4d9823e9d0211944172da35f9f29134af990.
 # https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6
@@ -90,6 +90,7 @@ plutil -lint "$CONTENTS/Info.plist"
 cp native/blinkd.swift "$WORK/main.swift"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -D BLINK_APP_SHELL \
   native/ActionPolicy.swift \
+  native/StopKey.swift \
   native/NativeTransport.swift \
   native/AppShell.swift \
   native/DesktopServices.swift \
@@ -104,6 +105,15 @@ xcrun swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -D BLINK_APP_SHEL
   -framework Security \
   -framework CryptoKit
 chmod 0755 "$CONTENTS/MacOS/Blink"
+
+# Hands-free voice: finds each sentence from the microphone and transcribes it on the Mac. In the app it runs
+# under Blink's own Microphone and Speech Recognition permission (src/listen.ts sets VOICELAB_CHILD).
+xcrun swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+  native/VoiceLab.swift \
+  -o "$CONTENTS/MacOS/voicelab" \
+  -framework AVFoundation \
+  -framework Speech
+chmod 0755 "$CONTENTS/MacOS/voicelab"
 
 cp native/overlay.html native/desktop.html "$RESOURCES/assets/"
 cp native/canvas.html "$RESOURCES/native/canvas.html"

@@ -10,9 +10,15 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import { ROOT } from "./config.ts";
 import { choose, completeNow } from "./hearing.ts";
+import { APP_MODE } from "./paths.ts";
+import { envWithout } from "./providers/keys.ts";
 import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
 
-export const VOICELAB = path.join(ROOT, "bin", "voicelab");
+// Blink.app keeps it next to its own executable (Contents/MacOS); the source install builds it into bin/.
+export const VOICELAB = APP_MODE ? path.join(ROOT, "..", "MacOS", "voicelab") : path.join(ROOT, "bin", "voicelab");
+// Started from a terminal or editor, voicelab restarts itself so its own Info.plist answers macOS's microphone and
+// speech checks. Inside Blink.app, VOICELAB_CHILD skips that, so Blink's own permissions cover it.
+const LAB_ENV = { ...envWithout(), ...(APP_MODE ? { VOICELAB_CHILD: "1" } : {}) };
 export type Hearing = { used: "live" | "second"; corrected?: string; readyMs: number; speechMs: number; endpointMs: number; recognisedMs: number; whisperMs?: number };
 export type HeardVoice = { text: string; speechStart: number; lastPartial: number; final: number; hearing: Hearing };
 
@@ -26,7 +32,7 @@ export async function startHandsFree(o: {
   // whisper loads in the background (a few seconds); until it's ready, Apple's words are used alone.
   let whisperReady = false;
   if (o.whisper && whisperBinary() && existsSync(WHISPER_MODEL)) void startWhisper({ language: o.locale.split("-")[0] }).then((err) => { whisperReady = !err; if (err) o.log(`whisper second opinion off: ${err}`); });
-  const lab: ChildProcess = spawn(VOICELAB, [...(o.file ? ["--file", o.file] : []), "--out", dir, "--locales", o.locale, "--hints", hintsFile], { stdio: ["pipe", "pipe", "ignore"] });
+  const lab: ChildProcess = spawn(VOICELAB, [...(o.file ? ["--file", o.file] : []), "--out", dir, "--locales", o.locale, "--hints", hintsFile], { stdio: ["pipe", "pipe", "ignore"], env: LAB_ENV });
   const stop = () => { lab.stdin?.end(); lab.kill(); rmSync(dir, { recursive: true, force: true }); };
   process.on("exit", stop);
   let fast = false, heardVoice = false, quiet = 0;

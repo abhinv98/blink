@@ -4,9 +4,14 @@ import { envWithout } from "./providers/keys.ts";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
-import { writablePath } from "./paths.ts";
+import { homedir } from "node:os";
+import path from "node:path";
+import { APP_MODE, writablePath } from "./paths.ts";
 
-export const WHISPER_MODEL = writablePath("models", "ggml-small-q5_1.bin");
+const OWN_MODEL = writablePath("models", "ggml-small-q5_1.bin");
+const SOURCE_INSTALL_MODEL = path.join(homedir(), ".blink", "models", "ggml-small-q5_1.bin");
+// Blink.app uses the model a source install already downloaded rather than fetching a second copy.
+export const WHISPER_MODEL = APP_MODE && !existsSync(OWN_MODEL) && existsSync(SOURCE_INSTALL_MODEL) ? SOURCE_INSTALL_MODEL : OWN_MODEL;
 export const WHISPER_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
 const DYNAMIC_PORT = Number(process.env.BLINK_WHISPER_PORT ?? 8178) === 0;
 let port = Number(process.env.BLINK_WHISPER_PORT ?? 8178);
