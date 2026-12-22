@@ -1,0 +1,57 @@
+name: macOS test app
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+      - package-lock.json
+      - "src/**"
+      - "test/**"
+      - "ui/**"
+      - "native/**"
+      - "scripts/build-app.sh"
+      - "scripts/verify-app.sh"
+      - .github/workflows/macos-test-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Use pinned build Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 23.11.1
+
+      - name: Install locked test dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run existing tests
+        run: npm test
+
+      # No signing secrets are used. Public redistribution rights for Anthropic's bundled
+      # Claude executable must be reviewed before a public release; this is a test artifact.
+      - name: Build ad-hoc-signed test DMG
+        run: npm run build:app
+
+      - name: Verify app and DMG
+        run: npm run verify:app
+
+      - name: Upload test DMG and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Blink-arm64-test-dmg
+          path: |
+            dist/Blink-arm64-test.dmg
+            dist/Blink-arm64-test.dmg.sha256
+          if-no-files-found: error
+          retention-days: 7

@@ -12,9 +12,10 @@ import { summarizeSteps, type Step } from "./trace.ts";
 import { fastPlan, normalize, appName, closestProfile } from "./fastpath.ts";
 import { Agent, type Trace, needsSmart, CANVAS_HTML, SCOLD, PARALLEL, chromeProfiles, DRY, resources, lowOnRoom } from "./agent.ts";
 import { Focus } from "./focus.ts";
-import { startWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
+import { startWhisper, stopWhisper, transcribe, whisperBinary, WHISPER_MODEL } from "./whisper.ts";
 import { Tutorial } from "./tutorial.ts";
 import { BLINK_HOME } from "./config.ts";
+import { APP_MODE, AUDIT_LOG } from "./paths.ts";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -30,8 +31,8 @@ const LOCALE = process.env.BLINK_LOCALE ?? "en-US";
 const MODE = (process.env.BLINK_MODE ?? "ptt") as "ptt" | "wake" | "always";
 const SPEECH_SILENCE_MS = MODE === "ptt" ? SILENCE_MS : Math.max(SILENCE_MS, 900);
 const SESSION = randomUUID().slice(0, 8);
-const LOG = process.env.BLINK_LOG ?? "logs/audit.jsonl";
-mkdirSync("logs", { recursive: true });
+const LOG = process.env.BLINK_LOG ?? AUDIT_LOG;
+mkdirSync(path.dirname(LOG), { recursive: true });
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
@@ -48,7 +49,9 @@ if (ready.actionPolicy !== 1) {
   throw new Error("Outdated blinkd. Run npm run build:native and restart Blink.");
 }
 if (!ready.accessibility) {
-  console.log("Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow your terminal app, then restart.");
+  console.log(APP_MODE
+    ? "Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow Blink.app, then restart Blink."
+    : "Accessibility permission is missing. Open System Settings → Privacy & Security → Accessibility and allow your terminal app, then restart.");
 }
 void native.call("prime"); // browsers and Electron apps build their accessibility trees only when asked
 void native.call("canvas", { action: "preload", html: CANVAS_HTML }); // so "open a canvas" appears instantly
@@ -74,8 +77,10 @@ if (USE_AGENT) {
   agent.onActionsDone = () => native.hud("Done", "done");
   agent.askUser = ask;
   agent.start();
-  const warmMs = await agent.warm();
-  console.log(dim(`Claude session warm in ${sec(warmMs)}`));
+  // Optional model warm-up must not block deterministic desktop commands or microphone permissions.
+  // Claude-routed commands await this same promise instead of interrupting the warm-up turn.
+  agent.ready = agent.warm().then((warmMs) => { console.log(dim(`Claude session warm in ${sec(warmMs)}`)); return warmMs; })
+    .catch((err) => { console.error("Claude warm-up failed:", err); return 0; });
 }
 
 if (!HAS_KEY && !args.has("--no-agent")) console.log("No API key: by voice Blink runs its instant commands (tabs, apps, links, find, zoom, scroll, windows). For anything that needs thinking, ask in the Claude app, which uses Blink's tools. Add a key any time with npm run setup.");
@@ -169,7 +174,9 @@ type Audit = {
 };
 function writeAudit(a: Audit) {
   const trace = summarizeSteps(a.steps, a.path === "fast" ? "deterministic" : a.model ?? a.path);
-  appendFileSync(LOG, JSON.stringify({ ...a, ...trace }) + "\n");
+  const record = { ...a, ...trace };
+  appendFileSync(LOG, JSON.stringify(record) + "\n");
+  if (APP_MODE) void native.call("desktop_event", { name: "audit", data: record }).catch(() => {});
 }
 
 const GAVE_UP = /\b(I|we) (couldn'?t|could not|can'?t find|cannot find|wasn'?t able|was unable|didn'?t find|did not find|can'?t (see|get|tell))\b|\bno (results|matches?) (for|found)\b/i
@@ -471,16 +478,6 @@ native.on("mic_connected", (e) => { console.log(dim(`microphone connected: ${e.m
 native.on("mic_lost", (e) => { console.log(`microphone disconnected: ${e.mic}. Waiting for it to come back…`); native.hud(`${e.mic} disconnected`, "error"); });
 native.on("exit", (code) => { console.error(`blinkd exited (${code})`); process.exit(1); });
 
-if (VOICE) {
-  console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
-  const [r, werr] = await Promise.all([
-    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE }, 120000),
-    process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
-  ]);
-  if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
-  if (werr) console.log(`Any-language speech is off: ${werr}.`);
-  else if (process.env.BLINK_STT === "whisper") console.log(dim("speech: any language, detected automatically (whisper.cpp, on this Mac)"));
-}
 // The tour: once, after setup, the first time Blink starts with voice; again whenever you ask for it.
 const TUTORIAL_DONE = path.join(BLINK_HOME, "tutorial-done");
 const TUTORIAL_ASK = /\b(show me the|start the|replay the|play the) tutorial\b|^tutorial$|\bhow do i use (you|blink)\b/i;
@@ -498,11 +495,26 @@ if (VOICE) console.log(MODE === "ptt"
 
 if (VOICE && !existsSync(TUTORIAL_DONE)) setTimeout(startTutorial, 800);
 
-// Typed commands take the same path.
-const rl = createInterface({ input: process.stdin });
+// Typed commands take the same path. The packaged app submits them through its native UI instead.
+// Announce readiness before optional voice authorization, which may wait for a user response.
+native.on("desktop_input", (e) => onLine(String(e.text ?? "")));
+if (APP_MODE) void native.call("desktop_event", { name: "orchestrator_ready", data: { ready: true } }).catch(() => {});
+if (VOICE) {
+  console.log(dim("starting the microphone (first run: click Allow on the Speech Recognition and Microphone prompts)…"));
+  const [r, werr] = await Promise.all([
+    native.call("listen", { on: true, locale: LOCALE, silenceMs: SPEECH_SILENCE_MS, mode: MODE,
+      pttKeyCode: Number(process.env.BLINK_PTT_KEYCODE ?? "61"), stt: process.env.BLINK_STT === "whisper" ? "whisper" : "apple" }, 120000),
+    process.env.BLINK_STT === "whisper" ? startWhisper() : Promise.resolve(null),
+  ]);
+  if (!r.ok) console.log(`Voice is off: ${r.error}. Type commands instead.`);
+  if (werr) console.log(`Any-language speech is off: ${werr}.`);
+  else if (process.env.BLINK_STT === "whisper") console.log(dim("speech: any language, detected automatically (whisper.cpp, on this Mac)"));
+}
+
+const rl = APP_MODE ? null : createInterface({ input: process.stdin });
 // BLINK_INPUT=<fifo>: commands can also arrive through a pipe (recorded demos drive Blink this way).
 if (process.env.BLINK_INPUT) createInterface({ input: createReadStream(process.env.BLINK_INPUT) }).on("line", onLine);
-rl.on("line", onLine);
+rl?.on("line", onLine);
 function onLine(line: string) {
   const text = line.trim();
   if (!text) return;
@@ -533,8 +545,10 @@ async function simulateVoice(words: string, ms: number) {
   await new Promise((r) => setTimeout(r, 120)); // the key comes up
   onFinal({ text: words, input: "voice", speechStart: start, lastPartial, final: Date.now() });
 }
-rl.on("close", () => {
+rl?.on("close", () => {
   if (VOICE) return;
   const quit = setInterval(() => { if (inflight === 0) { clearInterval(quit); native.close(); process.exit(0); } }, 100);
 });
-process.on("SIGINT", () => { native.close(); process.exit(0); });
+function shutdown() { native.close(); stopWhisper(); process.exit(0); }
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

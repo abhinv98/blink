@@ -8,4 +8,7 @@ logs/
 .claude/
 bench/*.jsonl
 ui/dist/
+ui/dist-desktop/
+dist/
+.taste-skill/
 site/.taste-skill/

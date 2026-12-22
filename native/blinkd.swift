@@ -1,21 +1,36 @@
 // blinkd — the native half of Blink.
 // One process: on-device speech-to-text, a click-through overlay (live transcript + ghost cursors),
 // and Mac control through Accessibility and per-app keyboard events, so actions don't need the real cursor.
-// Protocol: JSON lines. stdin = commands {"id","cmd",...}; stdout = replies {"id","ok",...} and events {"event",...}.
+// Protocol: JSON lines. Development uses stdin/stdout; Blink.app uses its private Unix socket with the same messages.
 import Cocoa
 import ApplicationServices
 import Speech
 import AVFoundation
 import WebKit
 
+// The existing two-file development build needs no flags. App builds also compile the *Shell/Desktop/Transport
+// files with -D BLINK_APP_SHELL; keeping that boundary preserves the original stdio-only development executable.
+
 // MARK: - IO
 
 let outLock = NSLock()
 func emit(_ obj: [String: Any]) {
+    #if BLINK_APP_SHELL
+    nativeTransport?.send(obj)
+    if let event = obj["event"] as? String {
+        if event == "desktop_event", let name = obj["name"] as? String {
+            desktop?.receive(name, data: obj["data"] ?? [:])
+        } else if DesktopWindow.forwardedEvents.contains(event) {
+            var data = obj; data.removeValue(forKey: "event")
+            desktop?.receive(event, data: data)
+        }
+    }
+    #else
     guard let data = try? JSONSerialization.data(withJSONObject: obj) else { return }
     outLock.lock(); defer { outLock.unlock() }
     FileHandle.standardOutput.write(data)
     FileHandle.standardOutput.write(Data([0x0A]))
+    #endif
 }
 func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
 func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
@@ -45,10 +60,14 @@ final class Overlay: NSObject, WKNavigationDelegate {
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
         window.contentView = web
+        #if BLINK_APP_SHELL
+        let page = BlinkPaths.overlay()
+        #else
         let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-        let page = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("native/overlay.html")
-        if FileManager.default.fileExists(atPath: page.path) { web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
-        else { log("overlay: \(page.path) is missing, run npm run build:ui") }
+        let page: URL? = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("native/overlay.html")
+        #endif
+        if let page, FileManager.default.fileExists(atPath: page.path) { web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        else { log("overlay: \(page?.path ?? "unknown") is missing, run npm run build:ui") }
         window.orderFrontRegardless()
     }
 
@@ -241,7 +260,7 @@ final class Listener {
     // MARK: push-to-talk
     // "Any language" mode (BLINK_STT=whisper): the key records clean 16 kHz audio for Whisper, which detects the
     // language itself. Apple's recogniser only follows the one language it was set to.
-    let whisper = ProcessInfo.processInfo.environment["BLINK_STT"] == "whisper"
+    var whisper = ProcessInfo.processInfo.environment["BLINK_STT"] == "whisper"
     var recorder: AVAudioRecorder?
     var recordStart: Double = 0
 
@@ -384,7 +403,7 @@ final class AudioSink: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 }
 
 // Push-to-talk key: a modifier held down (default Right Option, keycode 61). Device masks tell left and right apart.
-let pttKeyCode = UInt16(ProcessInfo.processInfo.environment["BLINK_PTT_KEYCODE"] ?? "61") ?? 61
+var pttKeyCode = UInt16(ProcessInfo.processInfo.environment["BLINK_PTT_KEYCODE"] ?? "61") ?? 61
 let pttMasks: [UInt16: UInt] = [63: 0x800000, 61: 0x40, 58: 0x20, 54: 0x10, 55: 0x08, 62: 0x2000, 59: 0x01, 60: 0x04, 56: 0x02]
 func handleFlags(_ e: NSEvent) {
     guard e.keyCode == pttKeyCode, let l = listener, l.mode == "ptt" else { return }
@@ -835,6 +854,12 @@ func typeText(_ text: String, pid: pid_t?) {
 
 var overlay: Overlay!
 var listener: Listener?
+#if BLINK_APP_SHELL
+var desktop: DesktopWindow?
+var nativeTransport: JSONLineTransport?
+var appShell: AppShell?
+var orchestratorReady = false
+#endif
 let workQueue = DispatchQueue(label: "blink.work", qos: .userInteractive, attributes: .concurrent)
 
 func colorFor(_ name: String) -> NSColor {
@@ -1326,8 +1351,21 @@ func handle(_ msg: [String: Any]) {
         let apps = (msg["apps"] as? [String] ?? []).compactMap { runningApp($0) }
         guard apps.count >= 2 else { reply(error: "both apps must be running") ; return }
         if let e = tile(apps) { reply(error: e) } else { reply() }
+    #if BLINK_APP_SHELL
+    case "desktop_event":
+        guard let name = msg["name"] as? String, !name.isEmpty else { reply(error: "desktop_event requires a name"); return }
+        if name == "orchestrator_ready" { orchestratorReady = true }
+        desktop?.receive(name, data: msg["data"] ?? [:])
+        reply()
+    #endif
     case "hud":
-        DispatchQueue.main.async { overlay.setHud(msg["text"] as? String ?? "", state: msg["state"] as? String ?? "") }
+        let text = msg["text"] as? String ?? "", state = msg["state"] as? String ?? ""
+        DispatchQueue.main.async {
+            overlay.setHud(text, state: state)
+            #if BLINK_APP_SHELL
+            desktop?.receive("hud", data: ["text": text, "state": state])
+            #endif
+        }
         reply()
     case "ghost":
         let x = CGFloat(msg["x"] as? Double ?? 0), y = CGFloat(msg["y"] as? Double ?? 0)
@@ -1336,10 +1374,20 @@ func handle(_ msg: [String: Any]) {
     case "listen":
         if msg["on"] as? Bool == false { DispatchQueue.main.async { listener?.stop() }; reply(); return }
         let l = Listener(locale: msg["locale"] as? String ?? "en-US", silenceMs: msg["silenceMs"] as? Int ?? 550, mode: msg["mode"] as? String ?? "ptt")
+        if let keycode = msg["pttKeyCode"] as? NSNumber { pttKeyCode = keycode.uint16Value }
+        if let stt = msg["stt"] as? String { l.whisper = stt == "whisper" }
         listener = l
         l.start { err in if let err { reply(error: err) } else { reply() } }
     case "quit":
-        reply(); exit(0)
+        reply()
+        #if BLINK_APP_SHELL
+        DispatchQueue.main.async {
+            if let appShell { appShell.application.terminate(appShell.application) }
+            else { listener?.stop(); nativeTransport?.close(); exit(0) }
+        }
+        #else
+        exit(0)
+        #endif
     default:
         reply(error: "unknown cmd \(cmd)")
     }
@@ -1347,21 +1395,67 @@ func handle(_ msg: [String: Any]) {
 
 // MARK: - Main
 
+func route(_ msg: [String: Any]) {
+    let cmd = msg["cmd"] as? String ?? ""
+    // UI and speech work on the main thread; everything else runs concurrently so agents don't queue behind each other.
+    if ["hud", "ghost", "listen", "applescript", "desktop_event"].contains(cmd) { DispatchQueue.main.async { handle(msg) } }
+    else { workQueue.async { handle(msg) } }
+}
+
+func emitReady() {
+    emit(["event": "ready", "actionPolicy": 1, "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+}
+
 let app = NSApplication.shared
+#if BLINK_APP_SHELL
+if BlinkPaths.isPackaged {
+    let shell = AppShell(application: app)
+    guard shell.prepare() else { exit(0) } // another Blink.app already owns the private socket
+    appShell = shell
+    nativeTransport = shell.transport
+} else {
+    app.setActivationPolicy(.accessory)
+    nativeTransport = StdioTransport()
+}
+overlay = Overlay()
+desktop = DesktopWindow()
+appShell?.desktop = desktop
+desktop?.onRestart = { appShell?.restart() }
+if let page = BlinkPaths.desktop() { desktop?.load(page) }
+if appShell != nil { desktop?.show(section: "Home") }
+nativeTransport?.onMessage = { msg in route(msg) }
+nativeTransport?.onConnect = {
+    desktop?.receive("node", data: ["connected": true, "ok": true])
+    emitReady()
+}
+nativeTransport?.onDisconnect = {
+    orchestratorReady = false
+    listener?.stop()
+    if appShell != nil {
+        appShell?.nodeDisconnected()
+        desktop?.receive("node", data: ["connected": false, "ok": false, "error": "Orchestrator disconnected. Use Restart to reconnect."])
+    } else {
+        nativeTransport?.close()
+        exit(0)
+    }
+}
+if let appShell { appShell.start() } else { nativeTransport?.start() }
+NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { handleFlags($0) }
+NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { handleFlags($0); return $0 }
+app.run()
+#else
 app.setActivationPolicy(.accessory)
 overlay = Overlay()
 Thread.detachNewThread {
     while let line = readLine(strippingNewline: true) {
         guard let data = line.data(using: .utf8),
               let msg = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-        let cmd = msg["cmd"] as? String ?? ""
-        // UI and speech work on the main thread; everything else runs concurrently so agents don't queue behind each other.
-        if ["hud", "ghost", "listen", "applescript"].contains(cmd) { DispatchQueue.main.async { handle(msg) } }
-        else { workQueue.async { handle(msg) } }
+        route(msg)
     }
     exit(0)
 }
 NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { handleFlags($0) }
 NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { handleFlags($0); return $0 }
-emit(["event": "ready", "actionPolicy": 1, "accessibility": AXIsProcessTrusted(), "pid": Int(ProcessInfo.processInfo.processIdentifier)])
+emitReady()
 app.run()
+#endif

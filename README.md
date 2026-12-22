@@ -70,6 +70,21 @@ For manual setup, back up `~/Library/Application Support/Claude/claude_desktop_c
 
 The MCP connection lets Claude Desktop call Blink. It does not supply an API key to Blink’s own voice agent. See [MCP setup, tool reference and troubleshooting](https://use2blink.dev/mcp-server/).
 
+## Desktop app test build
+
+The native desktop app includes Home, Activity, Skills, Models, Settings and Help views, the existing overlay, the full TypeScript engine, bundled Node and whisper.cpp. It currently targets **Apple Silicon with macOS 14 or later**.
+
+Build an ad-hoc-signed test DMG on a Mac:
+
+```sh
+npm run build:app
+npm run verify:app
+```
+
+The outputs are `dist/Blink-arm64-test.dmg` and its SHA-256 file. The `.github/workflows/macos-test-app.yml` workflow runs the same build on macOS CI and uploads the test DMG as an artifact. Ad-hoc builds are for testing, not public distribution: Gatekeeper warnings are expected. Developer ID signing, notarization and a review of Anthropic binary redistribution rights are required before a public release.
+
+Packaged settings and models live in `~/Library/Application Support/Blink`; logs live in `~/Library/Logs/Blink`. Existing `~/.blink/config.json` is read as a legacy fallback. The desktop UI can also be previewed in a browser with `ui/desktop.html?demo=1`; demo entries are explicitly marked as samples.
+
 ## What leaves your Mac
 
 Choose whisper.cpp for local speech recognition. Apple speech recognition runs on-device when supported. Built-in actions need no LLM inference, but opening a website still contacts that site. With Claude enabled, Blink can send command text, app names, tab titles, page or window text and window screenshots. An MCP client may send tool results to its own model. Local request logs in `logs/audit.jsonl` can contain sensitive text. Review them before sharing.
@@ -90,7 +105,7 @@ mic -> blinkd (Swift): speech, overlay, Accessibility, mouse
 - `src/fastpath.ts`: the instant commands. `src/agent.ts`: the Claude session and its tools. `src/main.ts`: routing, timings, the audit log.
 - `src/mcp.ts`: Blink's tools as an MCP server for the Claude app.
 - `src/whisper.ts`: any-language speech. `src/tutorial.ts`: the first-run tour. `src/handwriting-core.ts`: pen strokes for writing on screen and for handwriting with the mouse.
-- `ui/`: what Blink draws (the island, ink sketches, highlight boxes). A small React page using the Dynamic Island and halo from [cult-ui](https://cult-ui.com), built into `native/overlay.html` with `npm run build:ui`.
+- `ui/`: the desktop app and what Blink draws (the island, ink sketches, highlight boxes). Small React pages using the Dynamic Island and halo from [cult-ui](https://cult-ui.com), built into `native/desktop.html` and `native/overlay.html` with `npm run build:ui`.
 - `site/`: the website.
 
 ## Before Blink acts

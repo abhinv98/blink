@@ -12,11 +12,10 @@ import { readdirSync, statSync, statfsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { resourcePath, writablePath } from "./paths.ts";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const CANVAS_HTML = path.join(HERE, "..", "native", "canvas.html");
-const MEMORY = path.join(homedir(), ".blink", "memory.md");
+export const CANVAS_HTML = resourcePath("native", "canvas.html");
+const MEMORY = writablePath("memory.md");
 export const DRY = process.env.BLINK_DRY === "1";
 // Past this many prompt tokens a conversation is replaced by a fresh one (see Agent.rollover).
 const ROLLOVER_TOKENS = Number(process.env.BLINK_ROLLOVER_TOKENS ?? 30000);
@@ -677,6 +676,7 @@ Mark types: sticker {name: "pout" | "happy" | "shrug", x, y, size?, say?: speech
         thinking: { type: "disabled" },
         effort: (process.env.BLINK_EFFORT as "low" | "medium" | "high") ?? "low",
         includePartialMessages: true,
+        ...(process.env.BLINK_CLAUDE_EXECUTABLE ? { pathToClaudeCodeExecutable: process.env.BLINK_CLAUDE_EXECUTABLE } : {}),
         // claude.ai connectors on the account would add hundreds of tool definitions to every request
         env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", MAX_THINKING_TOKENS: "0" },
       },

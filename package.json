@@ -16,7 +16,9 @@
     "report": "node src/report.ts",
     "watch": "node src/report.ts --watch",
     "bench:parity": "node bench/parity.ts",
-    "build:ui": "cd ui && npm install && npm run build",
+    "build:ui": "cd ui && npm ci && npm run build",
+    "build:app": "bash scripts/build-app.sh",
+    "verify:app": "bash scripts/verify-app.sh",
     "mcp": "node src/mcp.ts"
   },
   "license": "MIT",

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && cp dist/index.html ../native/overlay.html"
+    "build": "vite build && vite build --config vite.desktop.config.ts && node build.mjs"
   },
   "dependencies": {
     "motion": "^15.0.3",

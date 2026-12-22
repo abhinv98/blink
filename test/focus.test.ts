@@ -36,6 +36,16 @@ test("refuses rather than sending keys to the terminal when there is no other ap
   assert.ok(!d.calls.some((c) => c.startsWith("open_app")));
 });
 
+test("refuses to type into Blink's own desktop window", async () => {
+  const d = desktop("Google Chrome");
+  const f = new Focus(d.native as never);
+  await f.track();
+  d.native.front = "Blink";
+  assert.equal(f.current("Blink"), "Google Chrome");
+  const r = await f.ensure();
+  assert.deepEqual(r, { ok: true, switchedTo: "Google Chrome" });
+});
+
 test("leaves focus alone when a normal app is in front", async () => {
   const d = desktop("Opera GX");
   const f = new Focus(d.native as never);

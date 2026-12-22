@@ -3,7 +3,7 @@
 // the app you were last using comes back first; with no such app, the action is refused instead of hitting the terminal.
 import type { Native } from "./native.ts";
 
-export const TERMINALS = /^(terminal|iterm2?|warp|ghostty|alacritty|kitty|hyper|code|wezterm)$/i;
+export const TERMINALS = /^(terminal|iterm2?|warp|ghostty|alacritty|kitty|hyper|code|wezterm|blink)$/i;
 
 export class Focus {
   native: Native;

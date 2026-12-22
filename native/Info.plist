@@ -2,15 +2,39 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Blink</string>
+	<key>CFBundleExecutable</key>
+	<string>blinkd</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.blink.blinkd</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>blinkd</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Blink listens for your voice commands.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Blink turns your voice into commands on this Mac, on-device.</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Blink controls apps you ask it to.</string>
+	<string>Blink controls apps when you ask it to.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Blink listens for voice commands when you use push-to-talk or enable listening.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Blink turns your voice into commands on this Mac, using on-device recognition when available.</string>
 </dict>
 </plist>

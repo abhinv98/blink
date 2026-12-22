@@ -1,0 +1,86 @@
+Blink Apple Silicon test app — third-party notices
+
+TEST ARTIFACT ONLY
+Public redistribution rights for Anthropic's bundled Claude executable must be
+reviewed before any public release. The macOS test-app workflow does not publish
+a release and grants no additional rights to that executable. The Claude Agent
+SDK's own license and notices remain in its staged node_modules packages.
+
+Blink
+  MIT License; see licenses/Blink-LICENSE.txt.
+
+Node.js 23.11.1 (darwin-arm64)
+  Source: https://nodejs.org/dist/v23.11.1/node-v23.11.1-darwin-arm64.tar.gz
+  Node.js and its bundled dependencies; see licenses/Node-LICENSE.txt.
+
+whisper.cpp 1.9.6
+  Release: https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6
+  Source: https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.6
+  MIT License; see licenses/whisper.cpp-LICENSE.txt.
+
+Mermaid 13.0.0
+  Package: https://registry.npmjs.org/mermaid/-/mermaid-13.0.0.tgz
+  MIT License; see licenses/Mermaid-LICENSE.txt.
+
+React and ReactDOM 19.3.1
+  MIT License; see licenses/React-LICENSE.txt and licenses/ReactDOM-LICENSE.txt.
+
+Motion 15.0.3
+  MIT License; see licenses/Motion-LICENSE.txt.
+
+Stack Sans Headline and Stack Sans Text
+  Copyright 2025 The Stack Sans Project Authors.
+  SIL Open Font License 1.1; see licenses/StackSans-OFL.txt.
+
+Orchestrator npm dependencies
+  Versions and integrity hashes are pinned by package-lock.json. Their original
+  package layout, license fields, and shipped license/notice files are retained
+  under Resources/orchestrator/node_modules/.
+
+Mermaid MIT license
+-------------------
+The MIT License (MIT)
+
+Copyright (c) 2014 - 2026 Knut Sveidqvist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+whisper.cpp MIT license
+-----------------------
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

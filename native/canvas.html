@@ -40,24 +40,34 @@
   </main>
   <aside><h2>Blink's notes</h2><ul id="notes"></ul></aside>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script>
-  const ready = (window.mermaid ? Promise.resolve() : new Promise((r) => window.addEventListener("load", r))).then(() => {
-    mermaid.initialize({
-      startOnLoad: false, securityLevel: "strict", theme: "base",
-      flowchart: { curve: "basis", padding: 14, nodeSpacing: 46, rankSpacing: 56 },
-      themeVariables: {
-        fontFamily: "-apple-system, BlinkMacSystemFont, Inter, sans-serif", fontSize: "16px", darkMode: true,
-        background: "#0a0c0f", primaryColor: "#141a22", primaryTextColor: "#e8ebf0", primaryBorderColor: "#4f9dff",
-        secondaryColor: "#18202a", tertiaryColor: "#10151c", lineColor: "#6b7785", textColor: "#e8ebf0",
-        clusterBkg: "#0f141a", clusterBorder: "#2a3240", edgeLabelBackground: "#0a0c0f", noteBkgColor: "#2a2412", noteTextColor: "#f5e3a8",
-      },
-    });
+  // Packaging stages Mermaid beside this file. Development can still fall back to the CDN when no local asset exists.
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    const script = Object.assign(document.createElement("script"), { src, onload: resolve, onerror: reject });
+    document.head.appendChild(script);
   });
+  const vendoredMermaid = window.BLINK_MERMAID_URL || new URL("mermaid.min.js", window.location.href).href;
+  const packaged = window.location.pathname.includes("/Contents/Resources/");
+  const ready = loadScript(vendoredMermaid)
+    .catch(() => packaged ? false : loadScript("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"))
+    .then(() => {
+      if (!window.mermaid) return false;
+      mermaid.initialize({
+        startOnLoad: false, securityLevel: "strict", theme: "base",
+        flowchart: { curve: "basis", padding: 14, nodeSpacing: 46, rankSpacing: 56 },
+        themeVariables: {
+          fontFamily: "-apple-system, BlinkMacSystemFont, Inter, sans-serif", fontSize: "16px", darkMode: true,
+          background: "#0a0c0f", primaryColor: "#141a22", primaryTextColor: "#e8ebf0", primaryBorderColor: "#4f9dff",
+          secondaryColor: "#18202a", tertiaryColor: "#10151c", lineColor: "#6b7785", textColor: "#e8ebf0",
+          clusterBkg: "#0f141a", clusterBorder: "#2a3240", edgeLabelBackground: "#0a0c0f", noteBkgColor: "#2a2412", noteTextColor: "#f5e3a8",
+        },
+      });
+      return true;
+    }).catch(() => false);
   let n = 0;
   // Called by Blink: { title, subtitle, mermaid, notes: [], status }. Returns { ok, error }.
   window.blinkRender = async (d) => {
-    await ready;
+    const mermaidAvailable = await ready;
     if (d.title !== undefined) document.getElementById("title").textContent = d.title || "Canvas";
     if (d.subtitle !== undefined) document.getElementById("sub").textContent = d.subtitle || "";
     if (d.status) document.getElementById("status").textContent = d.status;
@@ -68,7 +78,7 @@
     }
     const err = document.getElementById("err");
     if (!d.mermaid) { err.textContent = ""; return { ok: true }; }
-    if (!window.mermaid) return { ok: false, error: "diagram library could not load (offline?)" };
+    if (!mermaidAvailable || !window.mermaid) return { ok: false, error: "diagram library could not load (stage mermaid.min.js beside canvas.html)" };
     try {
       const { svg } = await mermaid.render(`g${++n}`, d.mermaid);
       const stage = document.getElementById("stage");
