@@ -213,7 +213,7 @@ ln -s /Applications "$DMG_ROOT/Applications"
   exit 1
 }
 hdiutil create -volname Blink -fs HFS+ -format UDZO -imagekey zlib-level=9 \
-  -ov -noautoopen -srcfolder "$DMG_ROOT" "$DMG"
+  -ov -srcfolder "$DMG_ROOT" "$DMG"
 (
   cd "$DIST"
   shasum -a 256 Blink-arm64-test.dmg > Blink-arm64-test.dmg.sha256
