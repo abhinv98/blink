@@ -124,9 +124,11 @@ secret_paths="$(find "$APP" -type f \( \
   -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name '*.pfx' \
 \) -print)"
 [[ -z "$secret_paths" ]] || fail "secret/key files staged: $secret_paths"
+# Scan our sources and resources, not third-party dependency code that legitimately contains
+# certificate parsers and private-key marker strings.
 secret_content="$(grep -R -I -l -E \
   'sk-ant-[[:alnum:]_-]{20,}|gh[pousr]_[[:alnum:]]{30,}|-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----' \
-  "$APP" 2>/dev/null || true)"
+  "$ORCHESTRATOR/src" "$RESOURCES/assets" "$RESOURCES/native" "$CONTENTS/Info.plist" 2>/dev/null || true)"
 [[ -z "$secret_content" ]] || fail "possible embedded secret in: $secret_content"
 
 # Inspect resource-loading URLs, not ordinary external hyperlinks. The sole allowed dynamic
