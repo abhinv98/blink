@@ -115,7 +115,7 @@ final class UnixSocketTransport: JSONLineTransport {
                 bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 1) == 0 else {
+        guard bound == 0, chmod(path, 0o600) == 0, Darwin.listen(fd, 1) == 0 else {
             log("native socket: bind/listen failed (\(errno))")
             Darwin.close(fd)
             unlink(path)
