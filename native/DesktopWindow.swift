@@ -213,7 +213,7 @@ final class DesktopWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             }
         } else {
             if request && kind == "accessibility" {
-                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt: true] as CFDictionary)
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
             }
             openPermissionPane(kind)
         }
